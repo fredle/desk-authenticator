@@ -283,13 +283,6 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     }
 }
 
-/// Removes the tray icon before the process ends.
-pub fn remove_tray() {
-    if let Some(hwnd) = host_hwnd() {
-        unsafe { tray(hwnd, NIM_DELETE) };
-    }
-}
-
 // ------------------------------------------------------- main window
 
 pub fn main_window() -> Option<HWND> {
@@ -322,6 +315,23 @@ pub fn show_main_window() {
 
 pub fn main_window_visible() -> bool {
     main_window().is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() })
+}
+
+/// True if another copy of the app is already running in this session;
+/// that copy's window is then brought to the front. Keeps one tray icon,
+/// one hotkey and one writer of the accounts file.
+pub fn already_running() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        // Leaked on purpose: held until the process ends.
+        let Ok(_mutex) = CreateMutexW(None, true, w!("Local\\HighboughDeskAuthenticator")) else { return false };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            show_main_window();
+            return true;
+        }
+    }
+    false
 }
 
 // --------------------------------------------------------- clipboard
@@ -458,6 +468,28 @@ pub mod hello {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Asks Windows whether Hello is usable; either answer is fine, it
+    /// must just come back. (The prompt itself needs a person.)
+    #[test]
+    fn hello_availability_answers() {
+        let available = hello::available();
+        eprintln!("Windows Hello available here: {available}");
+    }
+
+    /// A copied code is on the clipboard, then cleared when nothing else
+    /// was copied since.
+    #[test]
+    #[ignore = "replaces what is on the clipboard; run with --ignored"]
+    fn clipboard_copy_and_clear() {
+        start(|_| {});
+        let Some(sequence) = copy_text("123456") else { return };
+        assert!(clear_clipboard_if_unchanged(sequence));
+        // Something copied later is left alone.
+        let Some(old) = copy_text("654321") else { return };
+        let _ = copy_text("something else");
+        assert!(!clear_clipboard_if_unchanged(old));
+    }
 
     #[test]
     fn tray_icon_is_a_white_shield_on_the_accent() {

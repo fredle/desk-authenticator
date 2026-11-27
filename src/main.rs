@@ -10,6 +10,7 @@
 mod app;
 mod backup;
 mod feedback;
+mod import;
 mod keys;
 mod license;
 mod migration;

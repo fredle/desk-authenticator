@@ -118,13 +118,14 @@ mod screen {
                 },
                 ..Default::default()
             };
+            // GetDIBits needs the bitmap out of the device context.
+            SelectObject(memory, old);
             let mut bgra = vec![0u8; (w * h * 4) as usize];
             let lines = if copied {
                 GetDIBits(memory, bitmap, 0, h as u32, Some(bgra.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS)
             } else {
                 0
             };
-            SelectObject(memory, old);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(memory);
             ReleaseDC(None, screen);
@@ -221,6 +222,26 @@ mod tests {
         assert!(decode(&Grey { width: 0, height: 0, pixels: vec![] }).is_empty());
         assert!(decode(&canvas(600, 500)).is_empty());
         assert!(load_picture(std::path::Path::new("no such file.png")).is_err());
+    }
+
+    /// Captures the real monitors. Skips quietly where there is no desktop.
+    #[test]
+    fn captures_every_monitor_at_full_size() {
+        let monitors = screen::monitors();
+        let shots = capture_screens();
+        if monitors.is_empty() || shots.is_empty() {
+            // No desktop to read (a service or a disconnected session).
+            eprintln!("no desktop to capture here");
+            return;
+        }
+        eprintln!("monitors: {:?}", monitors.iter().map(|m| (m.left, m.top, m.right, m.bottom)).collect::<Vec<_>>());
+        eprintln!("captured: {:?}", shots.iter().map(|s| (s.width, s.height)).collect::<Vec<_>>());
+        assert_eq!(shots.len(), monitors.len());
+        for (m, s) in monitors.iter().zip(&shots) {
+            assert_eq!((s.width as i32, s.height as i32), (m.right - m.left, m.bottom - m.top));
+            assert_eq!(s.pixels.len(), s.width * s.height);
+            let _ = decode(s);
+        }
     }
 
     #[test]

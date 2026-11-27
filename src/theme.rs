@@ -671,6 +671,26 @@ pub fn icon_text_button(ui: &mut egui::Ui, icon: Icon, text: &str, p: Palette) -
     tinted_button(ui, icon, text, p.text, p.accent_text, p)
 }
 
+/// A quiet bordered button with words only, the same height and type as
+/// the icon buttons beside it.
+pub fn plain_button(ui: &mut egui::Ui, text: &str, p: Palette) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), body(), p.text);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, CONTROL_HEIGHT), Sense::click());
+    let enabled = ui.is_enabled();
+    let hovered = response.hovered() && enabled;
+    ui.painter().rect_filled(rect, CONTROL_RADIUS, if hovered { p.control_hover } else { p.control });
+    ui.painter().rect_stroke(
+        rect,
+        CONTROL_RADIUS,
+        Stroke::new(1.0, if hovered { p.accent } else { p.border }),
+        StrokeKind::Inside,
+    );
+    let fg = if enabled { p.text } else { p.muted };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), body(), fg);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A secondary button for something that cannot be undone.
 pub fn danger_button(ui: &mut egui::Ui, icon: Icon, text: &str, p: Palette) -> egui::Response {
     tinted_button(ui, icon, text, p.error, p.error, p)
@@ -720,6 +740,26 @@ pub fn primary_icon_button(ui: &mut egui::Ui, icon: Icon, text: &str, enabled: b
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
+/// The main button with its words centred.
+pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool, p: Palette) -> egui::Response {
+    let width = ui.available_width();
+    let font = FontId::new(15.0, semibold());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, PRIMARY_HEIGHT), if enabled { Sense::click() } else { Sense::hover() });
+    let hovered = response.hovered() && enabled;
+    let fill = if !enabled {
+        p.track
+    } else if hovered {
+        p.accent.gamma_multiply(0.92)
+    } else {
+        p.accent
+    };
+    ui.painter().rect_filled(rect, 10, fill);
+    let fg = if enabled { p.on_accent } else { p.muted };
+    let galley = truncated(ui.painter(), text, font, fg, rect.width() - 16.0);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
 /// A one-line text box with the house look.
 pub fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, password: bool, width: f32) -> egui::Response {
     ui.add(
@@ -750,7 +790,9 @@ pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f3
             .hint_text(egui::RichText::new(hint).color(p.muted))
             .font(body())
             .frame(egui::Frame::NONE)
-            .margin(vec2(0.0, 9.0))
+            .margin(vec2(0.0, 0.0))
+            .min_size(edit_rect.size())
+            .vertical_align(egui::Align::Center)
             .desired_width(edit_rect.width()),
     );
     let focused = response.has_focus();
@@ -937,16 +979,21 @@ pub fn countdown_ring(painter: &egui::Painter, centre: Pos2, radius: f32, fracti
 /// A QR code, always dark on white with a quiet zone so phones can read it
 /// in either theme.
 pub fn qr_code(ui: &mut egui::Ui, side: usize, dark: &[bool], size: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    ui.painter().rect_filled(rect, 8, Color32::WHITE);
+    // Whole physical pixels per module, so every module is the same size.
+    let ppp = ui.ctx().pixels_per_point();
     let quiet = 3.0;
-    let module = size / (side as f32 + quiet * 2.0);
+    let module_px = ((size * ppp) / (side as f32 + quiet * 2.0)).floor().max(1.0);
+    let module = module_px / ppp;
+    let size = module * (side as f32 + quiet * 2.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let rect = Rect::from_min_size(egui::pos2((rect.min.x * ppp).round() / ppp, (rect.min.y * ppp).round() / ppp), rect.size());
+    ui.painter().rect_filled(rect, 8, Color32::WHITE);
     for y in 0..side {
         for x in 0..side {
             if dark[y * side + x] {
                 let min = rect.min + vec2((x as f32 + quiet) * module, (y as f32 + quiet) * module);
                 ui.painter()
-                    .rect_filled(Rect::from_min_size(min, vec2(module + 0.3, module + 0.3)), 0, hex(0x111111));
+                    .rect_filled(Rect::from_min_size(min, vec2(module, module)), 0, hex(0x111111));
             }
         }
     }

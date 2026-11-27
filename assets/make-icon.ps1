@@ -14,8 +14,8 @@ Add-Type -AssemblyName System.Drawing
 
 # The tile's gradient, top-left to bottom-right: the app's accent, lighter to
 # deeper. Keep them close in hue; the mark on top is white.
-$TileTop    = [System.Drawing.Color]::FromArgb(255, 74, 134, 255)
-$TileBottom = [System.Drawing.Color]::FromArgb(255, 29, 79, 196)
+$TileTop    = [System.Drawing.Color]::FromArgb(255, 151, 64, 230)
+$TileBottom = [System.Drawing.Color]::FromArgb(255, 107, 33, 168)
 
 function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = [System.Drawing.Drawing2D.GraphicsPath]::new()
@@ -35,13 +35,30 @@ function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$
 #   $left, $top, $size   the square the mark must stay inside
 # Replace the placeholder below (a plain ring) with the app's own mark.
 function Draw-Mark($g, [single]$left, [single]$top, [single]$size) {
+    # A shield with a keyhole cut through it: kept safe, opened by you.
     $white = [System.Drawing.Color]::White
-    $pen = [System.Drawing.Pen]::new($white, [single]($size * 0.14))
-    $inset = $size * 0.12
-    $g.DrawEllipse($pen, $left + $inset, $top + $inset, $size - 2 * $inset, $size - 2 * $inset)
-    $pen.Dispose()
+    $p = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $x = { param($f) [single]($left + $size * $f) }
+    $y = { param($f) [single]($top + $size * $f) }
+    $p.StartFigure()
+    $p.AddLine((& $x 0.50), (& $y 0.02), (& $x 0.90), (& $y 0.16))
+    $p.AddBezier((& $x 0.90), (& $y 0.16), (& $x 0.92), (& $y 0.62), (& $x 0.72), (& $y 0.84), (& $x 0.50), (& $y 0.98))
+    $p.AddBezier((& $x 0.50), (& $y 0.98), (& $x 0.28), (& $y 0.84), (& $x 0.08), (& $y 0.62), (& $x 0.10), (& $y 0.16))
+    $p.CloseFigure()
+    # The keyhole: a round head and a tapered stem, cut out of the shield.
+    $hole = [System.Drawing.Drawing2D.GraphicsPath]::new([System.Drawing.Drawing2D.FillMode]::Winding)
+    $r = $size * 0.145
+    $hole.AddEllipse((& $x 0.50) - $r, (& $y 0.40) - $r, 2 * $r, 2 * $r)
+    $hole.AddPolygon([System.Drawing.PointF[]]@(
+        [System.Drawing.PointF]::new((& $x 0.45), (& $y 0.44)),
+        [System.Drawing.PointF]::new((& $x 0.55), (& $y 0.44)),
+        [System.Drawing.PointF]::new((& $x 0.595), (& $y 0.72)),
+        [System.Drawing.PointF]::new((& $x 0.405), (& $y 0.72))))
+    $region = [System.Drawing.Region]::new($p)
+    $region.Exclude($hole)
+    $g.FillRegion([System.Drawing.SolidBrush]::new($white), $region)
+    $region.Dispose(); $p.Dispose(); $hole.Dispose()
 }
-
 # ------------------------------------------------------- Factory plumbing
 
 function New-IconBitmap([int]$size, [bool]$rounded) {
