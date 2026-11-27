@@ -1,0 +1,9 @@
+{
+  "accent": "#7E22CE",
+  "scenes": [
+    { "name": "1-codes", "title": "Sign-in codes on your PC", "body": "Click an account to copy its code; it leaves the clipboard after 30 seconds." },
+    { "name": "2-transfer", "title": "Bring every account across", "body": "Scan a QR code on screen, including a phone app's transfer code, and add them all at once." },
+    { "name": "3-locked", "title": "Locked with Windows Hello", "body": "Codes stay hidden until you unlock with your face, fingerprint or a PIN." },
+    { "name": "4-settings", "title": "Offline, with encrypted backups", "body": "Keys are encrypted on this PC, and a password-protected backup moves them to a new one." }
+  ]
+}

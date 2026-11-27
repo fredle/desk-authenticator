@@ -1048,6 +1048,15 @@ mod tests {
         assert!((contrast(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 0.01);
     }
 
+    /// The letters on the account badges are readable in both looks.
+    #[test]
+    fn avatar_letters_are_readable() {
+        for (bg, fg) in AVATARS_LIGHT.iter().chain(AVATARS_DARK.iter()) {
+            let ratio = contrast(hex(*fg), hex(*bg));
+            assert!(ratio >= 4.5, "{fg:06X} on {bg:06X}: {ratio:.2}");
+        }
+    }
+
     /// Every text colour reaches WCAG AA (4.5:1) on what it is drawn on.
     #[test]
     fn text_is_readable_in_both_palettes() {

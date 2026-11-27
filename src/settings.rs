@@ -31,9 +31,6 @@ pub struct Settings {
     /// Unix seconds of the last encrypted backup, 0 for never.
     #[serde(default)]
     pub last_backup: u64,
-    /// The first-run notes have been put away.
-    #[serde(default)]
-    pub intro_done: bool,
 }
 
 fn default_true() -> bool {
@@ -58,7 +55,6 @@ impl Default for Settings {
             close_to_tray: true,
             hotkey: default_hotkey(),
             last_backup: 0,
-            intro_done: false,
         }
     }
 }

@@ -315,7 +315,6 @@ impl App {
         }));
         self.demo_time = Some(1_795_000_002.0);
         self.settings.last_backup = 1_795_000_002 - 2 * 86_400;
-        self.settings.intro_done = true;
         self.hello_available = Some(true);
         self.hello_prompted = true;
         self.locked = false;
