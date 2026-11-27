@@ -8,8 +8,16 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod backup;
 mod feedback;
+mod keys;
+mod license;
+mod migration;
+mod otp;
+mod qr;
 mod settings;
+mod vault;
+mod winsys;
 mod shots;
 mod theme;
 mod update;
