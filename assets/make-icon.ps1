@@ -12,10 +12,10 @@
 
 Add-Type -AssemblyName System.Drawing
 
-# The tile's gradient, top-left to bottom-right: the app's accent, lighter to
-# deeper. Keep them close in hue; the mark on top is white.
-$TileTop    = [System.Drawing.Color]::FromArgb(255, 151, 64, 230)
-$TileBottom = [System.Drawing.Color]::FromArgb(255, 107, 33, 168)
+# The tile, top-left to bottom-right: the app's accent, kept within a shade
+# so it reads as flat. The mark on top carries the tones.
+$TileTop    = [System.Drawing.Color]::FromArgb(255, 138, 54, 212)
+$TileBottom = [System.Drawing.Color]::FromArgb(255, 126, 44, 198)
 
 function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = [System.Drawing.Drawing2D.GraphicsPath]::new()
@@ -28,37 +28,33 @@ function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$
     $p
 }
 
-# Draws the mark: one simple white shape that says what the app does, made of
-# a few thick filled forms so it survives at 16 px. No letters, no initials,
-# no thin lines, no more than three elements.
-#   $g      the Graphics to draw on (anti-aliased)
-#   $left, $top, $size   the square the mark must stay inside
-# Replace the placeholder below (a plain ring) with the app's own mark.
 function Draw-Mark($g, [single]$left, [single]$top, [single]$size) {
-    # A shield with a keyhole cut through it: kept safe, opened by you.
-    $white = [System.Drawing.Color]::White
-    $p = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $x = { param($f) [single]($left + $size * $f) }
-    $y = { param($f) [single]($top + $size * $f) }
-    $p.StartFigure()
-    $p.AddLine((& $x 0.50), (& $y 0.02), (& $x 0.90), (& $y 0.16))
-    $p.AddBezier((& $x 0.90), (& $y 0.16), (& $x 0.92), (& $y 0.62), (& $x 0.72), (& $y 0.84), (& $x 0.50), (& $y 0.98))
-    $p.AddBezier((& $x 0.50), (& $y 0.98), (& $x 0.28), (& $y 0.84), (& $x 0.08), (& $y 0.62), (& $x 0.10), (& $y 0.16))
-    $p.CloseFigure()
-    # The keyhole: a round head and a tapered stem, cut out of the shield.
-    $hole = [System.Drawing.Drawing2D.GraphicsPath]::new([System.Drawing.Drawing2D.FillMode]::Winding)
-    $r = $size * 0.145
-    $hole.AddEllipse((& $x 0.50) - $r, (& $y 0.40) - $r, 2 * $r, 2 * $r)
-    $hole.AddPolygon([System.Drawing.PointF[]]@(
-        [System.Drawing.PointF]::new((& $x 0.45), (& $y 0.44)),
-        [System.Drawing.PointF]::new((& $x 0.55), (& $y 0.44)),
-        [System.Drawing.PointF]::new((& $x 0.595), (& $y 0.72)),
-        [System.Drawing.PointF]::new((& $x 0.405), (& $y 0.72))))
-    $region = [System.Drawing.Region]::new($p)
-    $region.Exclude($hole)
-    $g.FillRegion([System.Drawing.SolidBrush]::new($white), $region)
-    $region.Dispose(); $p.Dispose(); $hole.Dispose()
+    # A six-digit code (two groups of three) with the countdown timer beside
+    # it: what an authenticator shows, not a shield or a padlock.
+    function B([int]$r, [int]$gr, [int]$b) { [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, $r, $gr, $b)) }
+    function C($brush, [single]$u, [single]$v, [single]$r) { $g.FillEllipse($brush, $left + ($u - $r) * $size, $top + ($v - $r) * $size, 2 * $r * $size, 2 * $r * $size) }
+    function RR($brush, [single]$u, [single]$v, [single]$w, [single]$h, [single]$r) {
+        $p = New-RoundRect ($left + $u * $size) ($top + $v * $size) ($w * $size) ($h * $size) ($r * $size); $g.FillPath($brush, $p); $p.Dispose()
+    }
+    $white = B 255 255 255
+    $dot = B 110 30 180       # digits
+    $dotSoft = B 190 140 236  # second group, lighter
+    $tile = B 133 50 206      # gap round the timer
+    $amber = B 255 196 54     # time left
+    $spent = B 92 22 150      # time used
+
+    # The code chip.
+    RR $white 0.0 0.36 1.0 0.50 0.16
+    foreach ($u in 0.14, 0.28, 0.42) { C $dot $u 0.61 0.058 }
+    foreach ($u in 0.58, 0.72, 0.86) { C $dotSoft $u 0.61 0.058 }
+    # The timer, top right, overlapping the chip: a pie with a quarter used.
+    C $tile 0.76 0.26 0.29
+    C $amber 0.76 0.26 0.235
+    $d = 2 * 0.235 * $size
+    $g.FillPie($spent, $left + (0.76 - 0.235) * $size, $top + (0.26 - 0.235) * $size, $d, $d, -90, 100)
+    foreach ($b in $white, $dot, $dotSoft, $tile, $amber, $spent) { $b.Dispose() }
 }
+
 # ------------------------------------------------------- Factory plumbing
 
 function New-IconBitmap([int]$size, [bool]$rounded) {
