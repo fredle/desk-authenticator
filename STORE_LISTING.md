@@ -71,7 +71,7 @@ Network calls: an update check against GitHub Releases about once a day, which c
 
 Screen reading: "Scan the screen" captures your monitors once, when you press it, to look for a QR code. The picture stays in memory, is never saved or sent, and is discarded straight after.
 
-Feedback: the "What would make this better?" link lets you send the developer a short note. Only the note, the app's name and version and the platform are sent, to feedback.leatham.net, and only when you press Send. No name, email address or device identifier is sent. Notes are used only to improve the app and are never shared or sold.
+Feedback: the "What would make this better?" link lets you send the developer a short note. Only the note, the app's name and version and the platform are sent, to feedback.highbough.org, and only when you press Send. No name, email address or device identifier is sent. Notes are used only to improve the app and are never shared or sold.
 
 ## Screenshots
 
