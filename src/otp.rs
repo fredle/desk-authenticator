@@ -215,11 +215,16 @@ pub enum ParseError {
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ParseError::NotOtpauth => write!(f, "This is not a sign-in code setup link."),
-            ParseError::UnknownType => write!(f, "This setup link is for a kind of code the app does not know."),
-            ParseError::MissingSecret => write!(f, "The setup link has no key in it."),
-            ParseError::BadSecret => write!(f, "The key in the setup link is not valid."),
-            ParseError::BadParameter(p) => write!(f, "The setup link has an invalid {p}."),
+            ParseError::NotOtpauth => f.write_str(crate::i18n::t().not_otpauth),
+            ParseError::UnknownType => f.write_str(crate::i18n::t().unknown_type),
+            ParseError::MissingSecret => f.write_str(crate::i18n::t().missing_secret),
+            ParseError::BadSecret => f.write_str(crate::i18n::t().bad_secret),
+            ParseError::BadParameter(p) => f.write_str(match *p {
+                "algorithm" => crate::i18n::t().bad_algorithm,
+                "number of digits" => crate::i18n::t().bad_digits,
+                "period" => crate::i18n::t().bad_period,
+                _ => crate::i18n::t().bad_counter,
+            }),
         }
     }
 }

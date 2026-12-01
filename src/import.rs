@@ -23,10 +23,9 @@ impl Found {
     pub fn batch_note(&self) -> Option<String> {
         let (index, size) = *self.batches.iter().max_by_key(|b| b.1)?;
         (size > 1).then(|| {
-            format!(
-                "This is part {} of {} of the transfer. Add these, then scan the other parts.",
-                index + 1,
-                size
+            crate::i18n::fill(
+                crate::i18n::t().batch_note,
+                &[("a", &(index + 1).to_string()), ("b", &size.to_string())],
             )
         })
     }
@@ -99,16 +98,14 @@ impl ManualForm {
             return Ok(p);
         }
         if key.is_empty() {
-            return Err("Type or paste the setup key the site showed you.".into());
+            return Err(crate::i18n::t().key_empty.into());
         }
-        let secret = base32_decode(key).ok_or_else(|| {
-            "That setup key has characters a key cannot have. Keys use the letters A to Z and the digits 2 to 7.".to_owned()
-        })?;
+        let secret = base32_decode(key).ok_or_else(|| crate::i18n::t().key_chars.to_owned())?;
         if secret.len() < 5 {
-            return Err("That setup key is too short. Check that you copied all of it.".into());
+            return Err(crate::i18n::t().key_short.into());
         }
         if self.issuer.trim().is_empty() && self.name.trim().is_empty() {
-            return Err("Give the account a name, such as the site and your user name.".into());
+            return Err(crate::i18n::t().name_needed.into());
         }
         let kind = if self.counter_based {
             Kind::Hotp { counter: 0 }
@@ -126,12 +123,12 @@ impl ManualForm {
 /// "today", "yesterday", "3 days ago", "never".
 pub fn days_ago(then: u64, now: u64) -> String {
     if then == 0 {
-        return "never".into();
+        return crate::i18n::t().never.into();
     }
     match now.saturating_sub(then) / 86_400 {
-        0 => "today".into(),
-        1 => "yesterday".into(),
-        n => format!("{n} days ago"),
+        0 => crate::i18n::t().today.into(),
+        1 => crate::i18n::t().yesterday.into(),
+        n => crate::i18n::fill(crate::i18n::t().days_ago, &[("n", &n.to_string())]),
     }
 }
 

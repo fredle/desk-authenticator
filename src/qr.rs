@@ -51,7 +51,7 @@ fn decode_once(image: &Grey) -> Vec<String> {
 
 /// Reads a picture file (PNG, JPEG or BMP) as greyscale.
 pub fn load_picture(path: &std::path::Path) -> Result<Grey, String> {
-    let image = image::open(path).map_err(|_| "That file could not be opened as a picture. Use a PNG, JPEG or BMP.".to_owned())?;
+    let image = image::open(path).map_err(|_| crate::i18n::t().bad_picture.to_owned())?;
     let luma = image.to_luma8();
     Ok(Grey { width: luma.width() as usize, height: luma.height() as usize, pixels: luma.into_raw() })
 }

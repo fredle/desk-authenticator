@@ -23,8 +23,8 @@ pub enum MigrationError {
 impl std::fmt::Display for MigrationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MigrationError::NotMigration => write!(f, "This is not a transfer QR code."),
-            MigrationError::BadData => write!(f, "The transfer QR code could not be read. Make a new one and try again."),
+            MigrationError::NotMigration => f.write_str(crate::i18n::t().not_migration),
+            MigrationError::BadData => f.write_str(crate::i18n::t().bad_migration),
         }
     }
 }

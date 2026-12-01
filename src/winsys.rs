@@ -213,10 +213,11 @@ unsafe fn apply_hotkey(hwnd: HWND, hotkey: Option<Hotkey>) {
 unsafe fn show_menu(hwnd: HWND) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, w!("Show codes"));
-        let _ = AppendMenuW(menu, MF_STRING, MENU_LOCK, w!("Lock now"));
+        let t = crate::i18n::t();
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, &windows::core::HSTRING::from(t.tray_show));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_LOCK, &windows::core::HSTRING::from(t.tray_lock));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, &windows::core::HSTRING::from(t.tray_quit));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         let _ = SetForegroundWindow(hwnd);

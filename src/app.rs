@@ -13,6 +13,7 @@ use eframe::egui;
 use egui::{Key, vec2};
 
 use crate::backup::{self, BackupError};
+use crate::i18n::{self, Lang, fill};
 use crate::import::{self, ManualForm};
 use crate::keys::{self, Hotkey};
 use crate::otp::{self, Algorithm, Kind, Parsed, Token};
@@ -32,7 +33,7 @@ const CLIPBOARD_SECONDS: u64 = 30;
 /// Wrong PINs allowed before the app makes you wait.
 const FREE_ATTEMPTS: u32 = 5;
 /// The lock-after choices, in minutes.
-const LOCK_CHOICES: [(u32, &str); 4] = [(1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hour")];
+const LOCK_CHOICES: [u32; 4] = [1, 5, 15, 60];
 
 /// The app's own icon for the title bar and taskbar, drawn by
 /// `assets/make-icon.ps1`. Without it the window shows egui's logo.
@@ -84,6 +85,30 @@ enum Busy {
     Hello,
 }
 
+/// Where the accounts being reviewed came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Screen,
+    Picture,
+    Backup,
+    TransferScreen,
+    Transfer,
+}
+
+impl Source {
+    /// "Accounts found in ...: {n}. Choose which to add."
+    fn found_text(self) -> &'static str {
+        let t = i18n::t();
+        match self {
+            Source::Screen => t.found_screen,
+            Source::Picture => t.found_picture,
+            Source::Backup => t.found_backup,
+            Source::TransferScreen => t.found_transfer_screen,
+            Source::Transfer => t.found_transfer,
+        }
+    }
+}
+
 struct ReviewItem {
     parsed: Parsed,
     include: bool,
@@ -94,7 +119,7 @@ enum Page {
     List,
     Add { error: Option<String> },
     Manual { form: ManualForm, more: bool, error: Option<String> },
-    Review { items: Vec<ReviewItem>, source: &'static str, note: Option<String> },
+    Review { items: Vec<ReviewItem>, source: Source, note: Option<String> },
     Edit { id: u64, issuer: String, name: String, confirm_delete: bool },
     Qr { id: u64 },
     Settings,
@@ -112,6 +137,7 @@ struct Notice {
 
 pub struct App {
     settings: crate::settings::Settings,
+    lang: Lang,
     version: String,
     shots: Option<Shots>,
     feedback: crate::feedback::Feedback,
@@ -161,12 +187,16 @@ pub struct App {
 impl App {
     fn new(args: &[String], ctx: &egui::Context) -> Self {
         theme::apply(ctx);
-        theme::install_fonts(ctx);
+        let shots = Shots::from_args(args);
+        let settings = crate::settings::load();
+        // Screenshots are always in English.
+        let lang = if shots.is_some() { Lang::En } else { settings.language.unwrap_or_else(Lang::system) };
+        i18n::set_current(lang);
+        theme::install_fonts(ctx, &[lang, Lang::system()]);
         // For checking both looks without changing Windows' setting.
         if let Some(theme) = crate::shots::theme_from_args(args) {
             ctx.set_theme(theme);
         }
-        let shots = Shots::from_args(args);
         let live = shots.is_none();
         let (vault, problem) = if live { vault::load() } else { (VaultData::default(), None) };
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -195,10 +225,15 @@ impl App {
         }
         let locked = vault.pin_hash.is_some();
         let mut app = Self {
-            settings: crate::settings::load(),
+            settings,
+            lang,
             version: crate::update::current_version(),
             shots,
-            feedback: Default::default(),
+            feedback: {
+                let mut feedback = crate::feedback::Feedback::default();
+                feedback.set_texts(lang.feedback_texts());
+                feedback
+            },
             vault,
             vault_problem: problem.map(|vault::LoadError::Unreadable(path)| path),
             page: Page::List,
@@ -244,6 +279,15 @@ impl App {
         self.shots.is_none()
     }
 
+    fn set_language(&mut self, lang: Lang, ctx: &egui::Context) {
+        self.feedback.set_texts(lang.feedback_texts());
+        self.lang = lang;
+        i18n::set_current(lang);
+        theme::install_fonts(ctx, &[lang, Lang::system()]);
+        self.settings.language = Some(lang);
+        self.save();
+    }
+
     /// Saves settings, except in screenshot mode.
     fn save(&self) {
         if self.live() {
@@ -257,7 +301,7 @@ impl App {
             return;
         }
         if let Err(e) = vault::save(&self.vault) {
-            self.notify(format!("Your accounts could not be saved: {e}. Check the disk has space."), false);
+            self.notify(fill(i18n::t().save_failed, &[("error", &e.to_string())]), false);
         }
     }
 
@@ -344,7 +388,7 @@ impl App {
                         ReviewItem { parsed, include: !duplicate, duplicate }
                     })
                     .collect();
-                self.page = Page::Review { items, source: "a transfer QR code on screen", note: None };
+                self.page = Page::Review { items, source: Source::TransferScreen, note: None };
             }
             2 => {
                 self.vault.pin_hash = Some("made-up".into());
@@ -403,8 +447,8 @@ impl App {
         }
         let path = path.or_else(|| {
             rfd::FileDialog::new()
-                .set_title("Open a picture of a QR code")
-                .add_filter("Pictures", &["png", "jpg", "jpeg", "bmp"])
+                .set_title(i18n::t().open_picture_title)
+                .add_filter(i18n::t().pictures_filter, &["png", "jpg", "jpeg", "bmp"])
                 .pick_file()
         });
         let Some(path) = path else { return };
@@ -415,8 +459,8 @@ impl App {
 
     fn choose_backup_file(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Restore a backup")
-            .add_filter("Authenticator backup", &[backup::EXTENSION])
+            .set_title(i18n::t().restore_backup)
+            .add_filter(i18n::t().backup_filter, &[backup::EXTENSION])
             .pick_file()
         else {
             return;
@@ -430,8 +474,8 @@ impl App {
                 let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.go(Page::Import { bytes, file_name, password: String::new(), error: None });
             }
-            Ok(_) => self.notify("That file is not an Authenticator backup.", false),
-            Err(_) => self.notify("That file could not be opened.", false),
+            Ok(_) => self.notify(i18n::t().not_a_backup_file, false),
+            Err(_) => self.notify(i18n::t().file_not_opened, false),
         }
     }
 
@@ -441,16 +485,16 @@ impl App {
                 Done::HelloAvailable(a) => self.hello_available = Some(a),
                 Done::Scan(_, 0) => {
                     self.busy = None;
-                    self.go(Page::Add { error: Some("Windows did not let the app read the screen. Save a screenshot of the QR code and open it as a picture instead.".into()) });
+                    self.go(Page::Add { error: Some(i18n::t().screen_denied.into()) });
                 }
                 Done::Scan(texts, _) => {
                     self.busy = None;
-                    self.found(texts, "the screen", "No QR code for sign-in codes was found on screen. Make sure the whole code is showing, then try again.");
+                    self.found(texts, Source::Screen, i18n::t().no_qr_screen);
                 }
                 Done::Picture(result) => {
                     self.busy = None;
                     match result {
-                        Ok(texts) => self.found(texts, "the picture", "No QR code was found in that picture. Try a sharper or larger picture, or enter the setup key."),
+                        Ok(texts) => self.found(texts, Source::Picture, i18n::t().no_qr_picture),
                         Err(e) => self.go(Page::Add { error: Some(e) }),
                     }
                 }
@@ -473,7 +517,7 @@ impl App {
                 Done::BackupOpened(result) => {
                     self.busy = None;
                     match result {
-                        Ok(accounts) => self.review(accounts, "the backup", None),
+                        Ok(accounts) => self.review(accounts, Source::Backup, None),
                         Err(e) => {
                             if let Page::Import { error, password, .. } = &mut self.page {
                                 *error = Some(e.to_string());
@@ -489,10 +533,10 @@ impl App {
                         hello::Outcome::Canceled => {}
                         hello::Outcome::Unavailable => {
                             self.hello_available = Some(false);
-                            self.lock_error = Some("Windows Hello is not ready on this PC. Enter your PIN.".into());
+                            self.lock_error = Some(i18n::t().hello_unavailable.into());
                         }
                         hello::Outcome::Failed => {
-                            self.lock_error = Some("Windows Hello did not recognise you. Try again or enter your PIN.".into())
+                            self.lock_error = Some(i18n::t().hello_failed.into())
                         }
                     }
                 }
@@ -501,15 +545,15 @@ impl App {
     }
 
     /// Handles QR code texts from the screen or a picture.
-    fn found(&mut self, texts: Vec<String>, source: &'static str, none_message: &str) {
+    fn found(&mut self, texts: Vec<String>, source: Source, none_message: &str) {
         let found = import::from_qr_texts(&texts);
         if found.accounts.is_empty() {
             let message = if let Some(e) = found.errors.first() {
                 e.clone()
             } else if found.other_codes > 0 {
-                "A QR code was found, but it is not for sign-in codes. Look for the one the site shows when you turn on two-step sign-in.".into()
+                i18n::t().qr_not_signin.into()
             } else if found.skipped > 0 {
-                "The transfer code only holds accounts of a kind this app cannot make codes for.".into()
+                i18n::t().transfer_skipped.into()
             } else {
                 none_message.to_owned()
             };
@@ -519,15 +563,15 @@ impl App {
         let note = found.batch_note();
         let source = if found.batches.is_empty() {
             source
-        } else if source == "the screen" {
-            "a transfer QR code on screen"
+        } else if source == Source::Screen {
+            Source::TransferScreen
         } else {
-            "a transfer QR code"
+            Source::Transfer
         };
         self.review(found.accounts, source, note);
     }
 
-    fn review(&mut self, accounts: Vec<Parsed>, source: &'static str, note: Option<String>) {
+    fn review(&mut self, accounts: Vec<Parsed>, source: Source, note: Option<String>) {
         let items = accounts
             .into_iter()
             .map(|parsed| {
@@ -570,7 +614,7 @@ impl App {
         }
         self.lock_error = None;
         self.spawn(ctx, Busy::Hello, || {
-            Done::Hello(hello::verify(winsys::main_window(), "Unlock your sign-in codes"))
+            Done::Hello(hello::verify(winsys::main_window(), i18n::t().hello_prompt))
         });
     }
 
@@ -591,7 +635,7 @@ impl App {
             let wait = 30u64 << (self.failed_attempts - FREE_ATTEMPTS).min(4);
             self.retry_at = Some(Instant::now() + Duration::from_secs(wait));
         }
-        self.lock_error = Some("That PIN is not right.".into());
+        self.lock_error = Some(i18n::t().wrong_pin.into());
     }
 
     fn hello_ready(&self) -> bool {
@@ -722,7 +766,7 @@ impl App {
             return;
         }
         let Some(vk) = keys::vk_from_key_name(key.name()) else {
-            self.hotkey_message = Some("Use a letter, a digit or a function key.".into());
+            self.hotkey_message = Some(i18n::t().hotkey_bad_key.into());
             return;
         };
         let mut mods = 0;
@@ -737,7 +781,7 @@ impl App {
         }
         let hotkey = Hotkey { mods, vk };
         if !hotkey.is_acceptable() {
-            self.hotkey_message = Some("Hold Ctrl or Alt with the key, so normal typing still works.".into());
+            self.hotkey_message = Some(i18n::t().hotkey_need_mod.into());
             return;
         }
         self.settings.hotkey = Some(hotkey);
@@ -758,7 +802,7 @@ impl App {
             Page::List => self.list_ui(ui),
             Page::Add { error } => self.add_ui(ui, error),
             Page::Manual { form, more, error } => self.manual_ui(ui, form, more, error),
-            Page::Review { items, source, note } => self.review_ui(ui, items, source, note),
+            Page::Review { items, source, note } => self.review_ui(ui, items, *source, note),
             Page::Edit { id, issuer, name, confirm_delete } => self.edit_ui(ui, *id, issuer, name, confirm_delete),
             Page::Qr { id } => self.qr_ui(ui, *id),
             Page::Settings => self.settings_ui(ui),
@@ -782,18 +826,18 @@ impl App {
             .horizontal(|ui| {
                 let side = if self.quick { 0.0 } else { 150.0 + if self.lock_enabled() { 36.0 } else { 0.0 } + 36.0 };
                 let width = ui.available_width() - side;
-                let response = theme::search_field(ui, &mut self.search, "Search accounts", width, p);
+                let response = theme::search_field(ui, &mut self.search, i18n::t().search_accounts, width, p);
                 if !self.quick {
-                    if theme::primary_icon_button(ui, Icon::Plus, "Add account", true, 142.0, theme::CONTROL_HEIGHT + 4.0, p)
+                    if theme::primary_icon_button(ui, Icon::Plus, i18n::t().add_account, true, 142.0, theme::CONTROL_HEIGHT + 4.0, p)
                         .on_hover_text("Ctrl+N")
                         .clicked()
                     {
                         self.go(Page::Add { error: None });
                     }
-                    if self.lock_enabled() && theme::icon_button(ui, Icon::Lock, p).on_hover_text("Lock now (Ctrl+L)").clicked() {
+                    if self.lock_enabled() && theme::icon_button(ui, Icon::Lock, p).on_hover_text(i18n::t().lock_now_tip).clicked() {
                         self.lock_now();
                     }
-                    if theme::icon_button(ui, Icon::Settings, p).on_hover_text("Settings").clicked() {
+                    if theme::icon_button(ui, Icon::Settings, p).on_hover_text(i18n::t().settings).clicked() {
                         self.go(Page::Settings);
                     }
                 }
@@ -810,9 +854,9 @@ impl App {
         ui.add_space(4.0);
 
         if let Some(path) = &self.vault_problem {
-            let text = format!(
-                "Your saved accounts could not be opened under this Windows account, so the file was set aside as {}. Restore a backup to get them back.",
-                path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            let text = fill(
+                i18n::t().vault_problem,
+                &[("file", &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())],
             );
             theme::banner(ui, Icon::Warning, &text, p.warn, p.warn_soft);
         }
@@ -855,8 +899,8 @@ impl App {
         if rows.is_empty() {
             ui.add_space(24.0);
             theme::card_ui(ui, p, |ui| {
-                ui.label(theme::card_title("No account matches", p));
-                theme::note(ui, &format!("Nothing is called \"{}\". Check the spelling, or clear the search with Esc.", self.search.trim()), p);
+                ui.label(theme::card_title(i18n::t().no_match_title, p));
+                theme::note(ui, &fill(i18n::t().no_match_body, &[("query", self.search.trim())]), p);
             });
             return;
         }
@@ -883,8 +927,8 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
                     theme::paint_icon(ui.painter(), rect.center(), Icon::Warning, p.warn);
-                    ui.label(egui::RichText::new("No backup yet. If this PC is lost, so are these codes.").font(theme::small()).color(p.muted));
-                    if theme::link(ui, "Save a backup", p).clicked() {
+                    ui.label(egui::RichText::new(i18n::t().no_backup_yet).font(theme::small()).color(p.muted));
+                    if theme::link(ui, i18n::t().save_a_backup, p).clicked() {
                         self.go(Page::Export { password: String::new(), again: String::new(), error: None, saved: None });
                     }
                 });
@@ -953,7 +997,7 @@ impl App {
             }
             None => {
                 let r = egui::Rect::from_center_size(ring_c, vec2(28.0, 28.0));
-                let next = ui.put(r, |ui: &mut egui::Ui| theme::icon_button(ui, Icon::Next, p)).on_hover_text("Next code");
+                let next = ui.put(r, |ui: &mut egui::Ui| theme::icon_button(ui, Icon::Next, p)).on_hover_text(i18n::t().next_code);
                 if next.clicked() {
                     action = Some(RowAction::Next(id));
                 }
@@ -965,7 +1009,7 @@ impl App {
         let width = (code_left - 12.0 - left).max(20.0);
         let title = theme::truncated(ui.painter(), account.title(), egui::FontId::new(theme::BODY_SIZE, theme::semibold()), p.text, width);
         let copied = self.copied.is_some_and(|(cid, until)| cid == id && Instant::now() < until);
-        let sub_text = if copied { "Copied, clears in 30 s".to_owned() } else { account.subtitle().to_owned() };
+        let sub_text = if copied { i18n::t().copied_clears.to_owned() } else { account.subtitle().to_owned() };
         let sub_color = if copied { p.success } else { p.muted };
         let sub = theme::truncated(ui.painter(), &sub_text, theme::small(), sub_color, width - if copied { 18.0 } else { 0.0 });
         let has_sub = !sub_text.is_empty();
@@ -991,25 +1035,25 @@ impl App {
         if hovered || selected || more.hovered() {
             theme::paint_icon(ui.painter(), more_rect.center(), Icon::More, if more.hovered() { p.text } else { p.muted });
         }
-        let more = more.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("More");
+        let more = more.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(i18n::t().more);
         let menu = |ui: &mut egui::Ui| -> Option<RowAction> {
             let mut pick = None;
-            if theme::menu_item(ui, Icon::Copy, "Copy code", false, p).clicked() {
+            if theme::menu_item(ui, Icon::Copy, i18n::t().copy_code, false, p).clicked() {
                 pick = Some(RowAction::Copy(id));
             }
-            if theme::menu_item(ui, Icon::Edit, "Rename", false, p).clicked() {
+            if theme::menu_item(ui, Icon::Edit, i18n::t().rename, false, p).clicked() {
                 pick = Some(RowAction::Edit(id));
             }
-            if theme::menu_item(ui, Icon::Qr, "Show QR code for a phone", false, p).clicked() {
+            if theme::menu_item(ui, Icon::Qr, i18n::t().show_qr_phone, false, p).clicked() {
                 pick = Some(RowAction::Qr(id));
             }
-            if theme::menu_item(ui, Icon::Up, "Move up", false, p).clicked() {
+            if theme::menu_item(ui, Icon::Up, i18n::t().move_up, false, p).clicked() {
                 pick = Some(RowAction::Move(id, -1));
             }
-            if theme::menu_item(ui, Icon::Down, "Move down", false, p).clicked() {
+            if theme::menu_item(ui, Icon::Down, i18n::t().move_down, false, p).clicked() {
                 pick = Some(RowAction::Move(id, 1));
             }
-            if theme::menu_item(ui, Icon::Trash, "Delete", true, p).clicked() {
+            if theme::menu_item(ui, Icon::Trash, i18n::t().delete, true, p).clicked() {
                 pick = Some(RowAction::Delete(id));
             }
             pick
@@ -1027,7 +1071,7 @@ impl App {
         if action.is_none() && response.clicked() {
             action = Some(RowAction::Copy(id));
         }
-        let _ = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to copy");
+        let _ = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(i18n::t().click_to_copy);
         action
     }
 
@@ -1035,15 +1079,15 @@ impl App {
         let p = theme::palette(ui.ctx());
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::icon_button(ui, Icon::Settings, p).on_hover_text("Settings").clicked() {
+                if theme::icon_button(ui, Icon::Settings, p).on_hover_text(i18n::t().settings).clicked() {
                     self.go(Page::Settings);
                 }
             });
         });
         if let Some(path) = &self.vault_problem {
-            let text = format!(
-                "Your saved accounts could not be opened under this Windows account, so the file was set aside as {}. Restore a backup to get them back.",
-                path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            let text = fill(
+                i18n::t().vault_problem,
+                &[("file", &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())],
             );
             theme::banner(ui, Icon::Warning, &text, p.warn, p.warn_soft);
             ui.add_space(8.0);
@@ -1051,32 +1095,32 @@ impl App {
         theme::motif_codes(ui, p);
         ui.add_space(12.0);
         theme::card_ui(ui, p, |ui| {
-            ui.label(theme::card_title("No accounts yet", p));
-            theme::text(ui, "When a site turns on two-step sign-in, it shows a QR code. Keep it on screen, choose Add account and scan it.", p);
-            theme::note(ui, "Can't scan? Most sites also give a setup key, a line of letters and digits, behind a link such as \"Enter a key manually\".", p);
+            ui.label(theme::card_title(i18n::t().no_accounts_title, p));
+            theme::text(ui, i18n::t().no_accounts_body, p);
+            theme::note(ui, i18n::t().no_accounts_note, p);
         });
         ui.add_space(theme::CARD_GAP);
         theme::banner(
             ui,
             Icon::Warning,
-            "Codes are kept only on this PC. Save a backup, or keep each site's recovery codes, so a lost PC does not lock you out.",
+            i18n::t().local_only_warning,
             p.warn,
             p.warn_soft,
         );
         ui.add_space(theme::CARD_GAP);
-        if theme::primary_icon_button(ui, Icon::Plus, "Add account", true, ui.available_width(), theme::PRIMARY_HEIGHT, p).clicked()
+        if theme::primary_icon_button(ui, Icon::Plus, i18n::t().add_account, true, ui.available_width(), theme::PRIMARY_HEIGHT, p).clicked()
             || ui.input(|i| i.key_pressed(Key::Enter))
         {
             self.go(Page::Add { error: None });
         }
         ui.add_space(8.0);
-        theme::note(ui, "This app makes the 6 or 8 digit codes. Push approvals and number matching only work in the company's own app.", p);
+        theme::note(ui, i18n::t().codes_note, p);
     }
 
     fn add_ui(&mut self, ui: &mut egui::Ui, error: &mut Option<String>) {
         let p = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
-        if theme::page_header(ui, "Add an account", p) {
+        if theme::page_header(ui, i18n::t().add_an_account, p) {
             self.back_to_list();
         }
         ui.add_space(8.0);
@@ -1087,7 +1131,7 @@ impl App {
         let busy = self.busy;
         if matches!(busy, Some(Busy::Scanning) | Some(Busy::Reading)) {
             theme::card_ui(ui, p, |ui| {
-                let words = if busy == Some(Busy::Scanning) { "Looking for a QR code on your screens" } else { "Reading the picture" };
+                let words = if busy == Some(Busy::Scanning) { i18n::t().scanning } else { i18n::t().reading_picture };
                 ui.label(theme::card_title(words, p));
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
                 theme::progress_track(ui.painter(), rect, None, ui.input(|i| i.time), p);
@@ -1096,74 +1140,74 @@ impl App {
             return;
         }
         ui.spacing_mut().item_spacing.y = 8.0;
-        if theme::choice_tile(ui, Icon::Screen, "Scan the screen", "Finds the QR code the site is showing, on any monitor", true, p).clicked() {
+        if theme::choice_tile(ui, Icon::Screen, i18n::t().scan_screen, i18n::t().scan_screen_sub, true, p).clicked() {
             *error = None;
             self.scan_screen(&ctx);
         }
-        if theme::choice_tile(ui, Icon::Picture, "Open a picture", "A screenshot or photo of a QR code", false, p).clicked() {
+        if theme::choice_tile(ui, Icon::Picture, i18n::t().open_picture, i18n::t().open_picture_sub, false, p).clicked() {
             *error = None;
             self.open_picture(&ctx, None);
         }
-        if theme::choice_tile(ui, Icon::Key, "Enter a setup key", "The letters and digits the site shows under the QR code", false, p).clicked() {
+        if theme::choice_tile(ui, Icon::Key, i18n::t().enter_key, i18n::t().enter_key_sub, false, p).clicked() {
             self.go(Page::Manual { form: ManualForm::default(), more: false, error: None });
         }
         ui.add_space(8.0);
         theme::card_ui(ui, p, |ui| {
-            ui.label(theme::card_title("Moving from a phone", p));
-            theme::note(ui, "In the phone's authenticator app, choose to export or transfer accounts. It shows one or more QR codes: scan each one here.", p);
+            ui.label(theme::card_title(i18n::t().moving_title, p));
+            theme::note(ui, i18n::t().moving_body, p);
             ui.horizontal(|ui| {
-                theme::note(ui, "Have a backup from this app?", p);
-                if theme::link(ui, "Restore a backup", p).clicked() {
+                theme::note(ui, i18n::t().have_backup, p);
+                if theme::link(ui, i18n::t().restore_backup, p).clicked() {
                     self.choose_backup_file();
                 }
             });
         });
         ui.add_space(4.0);
-        theme::note(ui, "You can also drop a picture or a backup file onto this window.", p);
+        theme::note(ui, i18n::t().drop_hint, p);
     }
 
     fn manual_ui(&mut self, ui: &mut egui::Ui, form: &mut ManualForm, more: &mut bool, error: &mut Option<String>) {
         let p = theme::palette(ui.ctx());
-        if theme::page_header(ui, "Enter a setup key", p) {
+        if theme::page_header(ui, i18n::t().enter_key, p) {
             self.go(Page::Add { error: None });
         }
         ui.add_space(8.0);
         let mut submit = false;
         theme::card_ui(ui, p, |ui| {
-            let r = theme::field(ui, "Site or service", &mut form.issuer, "Northwind Mail", false, p);
+            let r = theme::field(ui, i18n::t().site_or_service, &mut form.issuer, "Northwind Mail", false, p);
             if form.issuer.is_empty() && form.name.is_empty() && form.key.is_empty() && !r.has_focus() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
-            theme::field(ui, "Your account", &mut form.name, "name@example.com", false, p);
-            let key = theme::field(ui, "Setup key", &mut form.key, "JBSW Y3DP EHPK 3PXP", false, p);
+            theme::field(ui, i18n::t().your_account, &mut form.name, "name@example.com", false, p);
+            let key = theme::field(ui, i18n::t().setup_key, &mut form.key, "JBSW Y3DP EHPK 3PXP", false, p);
             if key.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit = true;
             }
-            theme::note(ui, "Spaces and capitals do not matter. A pasted otpauth:// link works too.", p);
+            theme::note(ui, i18n::t().key_note, p);
         });
         ui.add_space(8.0);
-        if theme::disclosure(ui, "More options", *more, p).clicked() {
+        if theme::disclosure(ui, i18n::t().more_options, *more, p).clicked() {
             *more = !*more;
         }
         if *more {
             theme::card_ui(ui, p, |ui| {
-                theme::note(ui, "Leave these as they are unless the site says otherwise.", p);
+                theme::note(ui, i18n::t().leave_as_is, p);
                 let w = ui.available_width();
-                ui.label(egui::RichText::new("Kind of code").font(theme::small()).color(p.muted));
-                if let Some(i) = theme::choice(ui, ui.id().with("kind"), &["Time-based", "Counter-based"], form.counter_based as usize, w, p) {
+                ui.label(egui::RichText::new(i18n::t().kind_of_code).font(theme::small()).color(p.muted));
+                if let Some(i) = theme::choice(ui, ui.id().with("kind"), &[i18n::t().time_based, i18n::t().counter_based], form.counter_based as usize, w, p) {
                     form.counter_based = i == 1;
                 }
-                ui.label(egui::RichText::new("Digits").font(theme::small()).color(p.muted));
-                if let Some(i) = theme::choice(ui, ui.id().with("digits"), &["6 digits", "8 digits"], form.eight_digits as usize, w, p) {
+                ui.label(egui::RichText::new(i18n::t().digits).font(theme::small()).color(p.muted));
+                if let Some(i) = theme::choice(ui, ui.id().with("digits"), &[i18n::t().digits_6, i18n::t().digits_8], form.eight_digits as usize, w, p) {
                     form.eight_digits = i == 1;
                 }
                 if !form.counter_based {
-                    ui.label(egui::RichText::new("New code every").font(theme::small()).color(p.muted));
-                    if let Some(i) = theme::choice(ui, ui.id().with("period"), &["30 seconds", "60 seconds"], form.period_60 as usize, w, p) {
+                    ui.label(egui::RichText::new(i18n::t().new_code_every).font(theme::small()).color(p.muted));
+                    if let Some(i) = theme::choice(ui, ui.id().with("period"), &[i18n::t().seconds_30, i18n::t().seconds_60], form.period_60 as usize, w, p) {
                         form.period_60 = i == 1;
                     }
                 }
-                ui.label(egui::RichText::new("Algorithm").font(theme::small()).color(p.muted));
+                ui.label(egui::RichText::new(i18n::t().algorithm).font(theme::small()).color(p.muted));
                 let at = Algorithm::ALL.iter().position(|a| *a == form.algorithm).unwrap_or(0);
                 let labels: Vec<&str> = Algorithm::ALL.iter().map(|a| a.label()).collect();
                 if let Some(i) = theme::choice(ui, ui.id().with("alg"), &labels, at, w, p) {
@@ -1176,7 +1220,7 @@ impl App {
             theme::banner(ui, Icon::Warning, e, p.error, p.error_soft);
         }
         ui.add_space(8.0);
-        if theme::primary(ui, "Add account", true, p).clicked() {
+        if theme::primary(ui, i18n::t().add_account, true, p).clicked() {
             submit = true;
         }
         if submit {
@@ -1184,10 +1228,10 @@ impl App {
                 Ok(parsed) => {
                     let label = display_name(&parsed);
                     if self.vault.add_all([parsed]) == 0 {
-                        *error = Some("That account is already in the list.".into());
+                        *error = Some(i18n::t().already_in_list.into());
                     } else {
                         self.save_vault();
-                        self.notify(format!("Added {label}."), true);
+                        self.notify(fill(i18n::t().added_name, &[("name", &label)]), true);
                         self.back_to_list();
                     }
                 }
@@ -1196,14 +1240,14 @@ impl App {
         }
     }
 
-    fn review_ui(&mut self, ui: &mut egui::Ui, items: &mut [ReviewItem], source: &str, note: &Option<String>) {
+    fn review_ui(&mut self, ui: &mut egui::Ui, items: &mut [ReviewItem], source: Source, note: &Option<String>) {
         let p = theme::palette(ui.ctx());
-        if theme::page_header(ui, "Add accounts", p) {
+        if theme::page_header(ui, i18n::t().add_accounts, p) {
             self.back_to_list();
         }
         ui.add_space(4.0);
         let n = items.len();
-        theme::text(ui, &format!("Found {} in {source}. Choose which to add.", plural(n, "account")), p);
+        theme::text(ui, &fill(source.found_text(), &[("n", &n.to_string())]), p);
         if let Some(note) = note {
             theme::icon_note(ui, Icon::Info, note, p.accent_text, p.muted);
         }
@@ -1227,7 +1271,7 @@ impl App {
                     // A drawn check box at the right.
                     let box_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
                     if item.duplicate {
-                        let pill = theme::truncated(ui.painter(), "Already added", egui::FontId::new(12.0, theme::semibold()), p.muted, 120.0);
+                        let pill = theme::truncated(ui.painter(), i18n::t().already_added, egui::FontId::new(12.0, theme::semibold()), p.muted, 120.0);
                         let pr = egui::Rect::from_min_size(egui::pos2(rect.right() - 16.0 - pill.size().x - 20.0, rect.center().y - 12.0), vec2(pill.size().x + 20.0, 24.0));
                         ui.painter().rect_filled(pr, 12, p.track);
                         ui.painter().galley(pr.center() - pill.size() / 2.0, pill, p.muted);
@@ -1259,12 +1303,12 @@ impl App {
             });
         });
         ui.add_space(theme::CARD_GAP);
-        let label = if chosen == 0 { "Choose accounts to add".to_owned() } else { format!("Add {}", plural(chosen, "account")) };
+        let label = if chosen == 0 { i18n::t().choose_accounts.to_owned() } else { fill(i18n::t().add_selected, &[("n", &chosen.to_string())]) };
         if theme::primary(ui, &label, chosen > 0, p).clicked() && chosen > 0 {
             let picked: Vec<Parsed> = items.iter().filter(|i| i.include).map(|i| i.parsed.clone()).collect();
             let added = self.vault.add_all(picked);
             self.save_vault();
-            self.notify(format!("Added {}.", plural(added, "account")), true);
+            self.notify(fill(i18n::t().added_n, &[("n", &added.to_string())]), true);
             self.back_to_list();
         }
     }
@@ -1275,7 +1319,7 @@ impl App {
             self.back_to_list();
             return;
         };
-        if theme::page_header(ui, "Account", p) {
+        if theme::page_header(ui, i18n::t().account_title, p) {
             self.back_to_list();
         }
         ui.add_space(8.0);
@@ -1283,20 +1327,20 @@ impl App {
             theme::card(p).fill(p.error_soft).stroke(egui::Stroke::new(1.0, p.error)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(egui::RichText::new(format!("Delete {}?", account.title())).family(theme::semibold()).color(p.error));
+                ui.label(egui::RichText::new(fill(i18n::t().delete_q, &[("name", account.title())])).family(theme::semibold()).color(p.error));
                 theme::text(
                     ui,
-                    "Its codes go for good. First turn off two-step sign-in on the site, or make sure you have another way in, such as recovery codes.",
+                    i18n::t().delete_warn,
                     p,
                 );
                 ui.horizontal(|ui| {
-                    if theme::danger_button(ui, Icon::Trash, "Delete account", p).clicked() {
+                    if theme::danger_button(ui, Icon::Trash, i18n::t().delete_account, p).clicked() {
                         self.vault.accounts.retain(|a| a.id != id);
                         self.save_vault();
-                        self.notify(format!("Deleted {}.", account.title()), true);
+                        self.notify(fill(i18n::t().deleted_name, &[("name", account.title())]), true);
                         self.back_to_list();
                     }
-                    if theme::plain_button(ui, "Keep it", p).clicked() {
+                    if theme::plain_button(ui, i18n::t().keep_it, p).clicked() {
                         *confirm_delete = false;
                     }
                 });
@@ -1305,23 +1349,24 @@ impl App {
         }
         let mut save = false;
         theme::card_ui(ui, p, |ui| {
-            let r = theme::field(ui, "Site or service", issuer, "Northwind Mail", false, p);
+            let r = theme::field(ui, i18n::t().site_or_service, issuer, "Northwind Mail", false, p);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 save = true;
             }
-            let r = theme::field(ui, "Your account", name, "name@example.com", false, p);
+            let r = theme::field(ui, i18n::t().your_account, name, "name@example.com", false, p);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 save = true;
             }
             let kind = match account.token.kind {
-                Kind::Totp { period } => format!("Time-based, new code every {period} s"),
-                Kind::Hotp { counter } => format!("Counter-based, at {counter}"),
+                Kind::Totp { period } => fill(i18n::t().kind_totp, &[("n", &period.to_string())]),
+                Kind::Hotp { counter } => fill(i18n::t().kind_hotp, &[("n", &counter.to_string())]),
             };
-            theme::note(ui, &format!("{}, {} digits, {}", kind, account.token.digits, account.token.algorithm.label()), p);
+            let digits = account.token.digits.to_string();
+            theme::note(ui, &fill(i18n::t().detail_line, &[("kind", &kind), ("digits", &digits), ("alg", account.token.algorithm.label())]), p);
         });
         ui.add_space(theme::CARD_GAP);
         let blank = issuer.trim().is_empty() && name.trim().is_empty();
-        if theme::primary(ui, "Save", !blank, p).clicked() && !blank {
+        if theme::primary(ui, i18n::t().save, !blank, p).clicked() && !blank {
             save = true;
         }
         if save && !blank {
@@ -1334,18 +1379,18 @@ impl App {
         }
         ui.add_space(theme::CARD_GAP);
         ui.horizontal_wrapped(|ui| {
-            if theme::icon_text_button(ui, Icon::Qr, "Show QR code", p).clicked() {
+            if theme::icon_text_button(ui, Icon::Qr, i18n::t().show_qr, p).clicked() {
                 self.go(Page::Qr { id });
             }
-            if theme::icon_text_button(ui, Icon::Up, "Move up", p).clicked() {
+            if theme::icon_text_button(ui, Icon::Up, i18n::t().move_up, p).clicked() {
                 self.vault.shift(id, -1);
                 self.save_vault();
             }
-            if theme::icon_text_button(ui, Icon::Down, "Move down", p).clicked() {
+            if theme::icon_text_button(ui, Icon::Down, i18n::t().move_down, p).clicked() {
                 self.vault.shift(id, 1);
                 self.save_vault();
             }
-            if theme::danger_button(ui, Icon::Trash, "Delete", p).clicked() {
+            if theme::danger_button(ui, Icon::Trash, i18n::t().delete, p).clicked() {
                 *confirm_delete = true;
             }
         });
@@ -1357,14 +1402,14 @@ impl App {
             self.back_to_list();
             return;
         };
-        if theme::page_header(ui, "Move to a phone", p) {
+        if theme::page_header(ui, i18n::t().move_to_phone, p) {
             self.back_to_list();
         }
         ui.add_space(8.0);
         theme::banner(
             ui,
             Icon::Warning,
-            "Anyone who sees this QR code can make this account's codes. Close it as soon as your phone has it.",
+            i18n::t().qr_warning,
             p.warn,
             p.warn_soft,
         );
@@ -1379,10 +1424,10 @@ impl App {
                     theme::qr_code(ui, side, &dark, size);
                 });
             }
-            theme::note(ui, "In the phone's authenticator app, choose to add an account and scan a QR code.", p);
+            theme::note(ui, i18n::t().qr_note, p);
         });
         ui.add_space(theme::CARD_GAP);
-        if theme::primary(ui, "Done", true, p).clicked() {
+        if theme::primary(ui, i18n::t().done, true, p).clicked() {
             self.back_to_list();
         }
     }
@@ -1422,8 +1467,8 @@ impl App {
             painter.circle_filled(c + vec2(0.0, 5.0), 2.5, p.accent_soft);
         }
         let text_left = rect.left() + 88.0;
-        let t = painter.layout_no_wrap("Codes are locked".into(), egui::FontId::new(19.0, theme::semibold()), p.text);
-        let sub_text = if hello { "Use Windows Hello or your PIN to see them." } else { "Enter your PIN to see them." };
+        let t = painter.layout_no_wrap(i18n::t().codes_locked.into(), egui::FontId::new(19.0, theme::semibold()), p.text);
+        let sub_text = if hello { i18n::t().unlock_sub_hello } else { i18n::t().unlock_sub_pin };
         let s = painter.layout_no_wrap(sub_text.into(), theme::body(), p.muted);
         let top = rect.center().y - (t.size().y + s.size().y + 2.0) / 2.0;
         let th = t.size().y;
@@ -1434,7 +1479,7 @@ impl App {
         let waiting = self.retry_at.map(|at| at.saturating_duration_since(Instant::now()).as_secs()).filter(|s| *s > 0);
         if self.busy == Some(Busy::Hello) {
             theme::card_ui(ui, p, |ui| {
-                ui.label(theme::card_title("Waiting for Windows Hello", p));
+                ui.label(theme::card_title(i18n::t().waiting_hello, p));
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
                 theme::progress_track(ui.painter(), r, None, ui.input(|i| i.time), p);
             });
@@ -1442,13 +1487,13 @@ impl App {
             return;
         }
         if hello {
-            if theme::primary_icon_button(ui, Icon::Fingerprint, "Unlock with Windows Hello", true, ui.available_width(), theme::PRIMARY_HEIGHT, p).clicked() {
+            if theme::primary_icon_button(ui, Icon::Fingerprint, i18n::t().unlock_hello, true, ui.available_width(), theme::PRIMARY_HEIGHT, p).clicked() {
                 self.ask_hello(&ctx);
             }
             ui.add_space(theme::CARD_GAP);
         }
         theme::card_ui(ui, p, |ui| {
-            ui.label(egui::RichText::new(if hello { "Or enter your PIN" } else { "PIN" }).font(theme::small()).color(p.muted));
+            ui.label(egui::RichText::new(if hello { i18n::t().or_enter_pin } else { i18n::t().pin }).font(theme::small()).color(p.muted));
             ui.add_space(-4.0);
             let mut submit = false;
             ui.allocate_ui_with_layout(
@@ -1456,11 +1501,11 @@ impl App {
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.add_enabled_ui(waiting.is_none(), |ui| {
-                        if hello && theme::plain_button(ui, "Unlock", p).clicked() {
+                        if hello && theme::plain_button(ui, i18n::t().unlock, p).clicked() {
                             submit = true;
                         }
                         let w = ui.available_width();
-                        let r = theme::text_field(ui, &mut self.pin_entry, "PIN", true, w);
+                        let r = theme::text_field(ui, &mut self.pin_entry, i18n::t().pin, true, w);
                         if !hello && ui.memory(|m| m.focused().is_none()) {
                             r.request_focus();
                         }
@@ -1472,7 +1517,7 @@ impl App {
             );
             if !hello {
                 ui.add_space(4.0);
-                if theme::primary(ui, "Unlock", waiting.is_none(), p).clicked() {
+                if theme::primary(ui, i18n::t().unlock, waiting.is_none(), p).clicked() {
                     submit = true;
                 }
             }
@@ -1480,7 +1525,7 @@ impl App {
                 self.try_pin();
             }
             if let Some(secs) = waiting {
-                theme::icon_note(ui, Icon::Warning, &format!("Too many wrong PINs. Try again in {secs} s."), p.error, p.error);
+                theme::icon_note(ui, Icon::Warning, &fill(i18n::t().too_many_pins, &[("n", &secs.to_string())]), p.error, p.error);
                 ctx.request_repaint_after(Duration::from_millis(500));
             } else if let Some(e) = &self.lock_error {
                 theme::icon_note(ui, Icon::Warning, e, p.error, p.error);
@@ -1488,14 +1533,14 @@ impl App {
         });
         ui.add_space(8.0);
         if self.settings.use_hello && self.hello_available == Some(false) {
-            theme::icon_note(ui, Icon::Info, "Windows Hello is not set up for this Windows account, so the app asks for your PIN.", p.muted, p.muted);
+            theme::icon_note(ui, Icon::Info, i18n::t().hello_not_setup, p.muted, p.muted);
         }
-        theme::icon_note(ui, Icon::Shield, "Your keys stay encrypted on this PC. Nothing is sent anywhere.", p.accent_text, p.muted);
+        theme::icon_note(ui, Icon::Shield, i18n::t().keys_encrypted, p.accent_text, p.muted);
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
-        if theme::page_header(ui, "Settings", p) {
+        if theme::page_header(ui, i18n::t().settings, p) {
             self.back_to_list();
         }
         ui.add_space(8.0);
@@ -1504,41 +1549,42 @@ impl App {
             // Lock.
             theme::card_ui(ui, p, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(theme::card_title("Lock", p));
+                    ui.label(theme::card_title(i18n::t().lock, p));
                     if self.lock_enabled() {
-                        theme::pill(ui, "On", p.success, p.success_soft);
+                        theme::pill(ui, i18n::t().on, p.success, p.success_soft);
                     }
                 });
                 if !self.lock_enabled() {
-                    theme::note(ui, "Ask for Windows Hello or a PIN before codes show: when the app opens and after a while unused.", p);
-                    if theme::icon_text_button(ui, Icon::Lock, "Turn on lock", p).clicked() {
+                    theme::note(ui, i18n::t().lock_note, p);
+                    if theme::icon_text_button(ui, Icon::Lock, i18n::t().turn_on_lock, p).clicked() {
                         self.go(Page::SetPin { pin: String::new(), again: String::new(), error: None });
                     }
                     return;
                 }
                 let mut use_hello = self.settings.use_hello;
-                let label = egui::RichText::new("Use Windows Hello (face, fingerprint or Windows PIN)").color(p.text);
+                let label = egui::RichText::new(i18n::t().use_hello).color(p.text);
                 if theme::checkbox(ui, &mut use_hello, label).changed() {
                     self.settings.use_hello = use_hello;
                     self.save();
                 }
                 if use_hello && self.hello_available == Some(false) {
-                    theme::note(ui, "Windows Hello is not set up on this PC, so the app asks for your PIN. Set it up in Windows Settings, Accounts, Sign-in options.", p);
+                    theme::note(ui, i18n::t().hello_missing_note, p);
                 }
-                ui.label(egui::RichText::new("Lock again after").font(theme::small()).color(p.muted));
+                ui.label(egui::RichText::new(i18n::t().lock_again_after).font(theme::small()).color(p.muted));
                 ui.add_space(-4.0);
-                let at = LOCK_CHOICES.iter().position(|(m, _)| *m == self.settings.lock_after_minutes).unwrap_or(1);
-                let labels: Vec<&str> = LOCK_CHOICES.iter().map(|(_, l)| *l).collect();
+                let at = LOCK_CHOICES.iter().position(|m| *m == self.settings.lock_after_minutes).unwrap_or(1);
+                let t = i18n::t();
+                let labels: Vec<&str> = vec![t.min_1, t.min_5, t.min_15, t.hour_1];
                 if let Some(i) = theme::choice(ui, ui.id().with("lock_after"), &labels, at, ui.available_width(), p) {
-                    self.settings.lock_after_minutes = LOCK_CHOICES[i].0;
+                    self.settings.lock_after_minutes = LOCK_CHOICES[i];
                     self.save();
                 }
-                theme::note(ui, "Counted from the last time you used the app. It also locks each time it opens.", p);
+                theme::note(ui, i18n::t().lock_after_note, p);
                 ui.horizontal(|ui| {
-                    if theme::icon_text_button(ui, Icon::Key, "Change PIN", p).clicked() {
+                    if theme::icon_text_button(ui, Icon::Key, i18n::t().change_pin, p).clicked() {
                         self.go(Page::SetPin { pin: String::new(), again: String::new(), error: None });
                     }
-                    if theme::plain_button(ui, "Turn off lock", p).clicked() {
+                    if theme::plain_button(ui, i18n::t().turn_off_lock, p).clicked() {
                         self.vault.pin_hash = None;
                         self.save_vault();
                     }
@@ -1546,46 +1592,46 @@ impl App {
             });
             // Backup.
             theme::card_ui(ui, p, |ui| {
-                ui.label(theme::card_title("Backup", p));
+                ui.label(theme::card_title(i18n::t().backup, p));
                 let when = import::days_ago(self.settings.last_backup, self.now() as u64);
                 let never = self.settings.last_backup == 0 && !self.vault.accounts.is_empty();
                 let fg = if never { p.warn } else { p.muted };
-                ui.label(egui::RichText::new(format!("Last backup: {when}")).font(theme::small()).color(fg));
-                theme::note(ui, "A backup file holds every account, encrypted with a password you choose. Use it to move to a new PC.", p);
+                ui.label(egui::RichText::new(fill(i18n::t().last_backup, &[("when", &when)])).font(theme::small()).color(fg));
+                theme::note(ui, i18n::t().backup_note, p);
                 if crate::license::paid_tier_enabled() {
                     let allowed = crate::license::backup_allowance(self.vault.accounts.len(), false);
                     if allowed < self.vault.accounts.len() {
-                        theme::note(ui, &format!("The free version backs up the first {allowed} accounts."), p);
+                        theme::note(ui, &fill(i18n::t().free_backup_limit, &[("n", &allowed.to_string())]), p);
                     }
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if theme::icon_text_button(ui, Icon::Save, "Save a backup", p).clicked() {
+                    if theme::icon_text_button(ui, Icon::Save, i18n::t().save_a_backup, p).clicked() {
                         self.go(Page::Export { password: String::new(), again: String::new(), error: None, saved: None });
                     }
-                    if theme::icon_text_button(ui, Icon::Open, "Restore a backup", p).clicked() {
+                    if theme::icon_text_button(ui, Icon::Open, i18n::t().restore_backup, p).clicked() {
                         self.choose_backup_file();
                     }
                 });
             });
             // Window.
             theme::card_ui(ui, p, |ui| {
-                ui.label(theme::card_title("Tray and hotkey", p));
+                ui.label(theme::card_title(i18n::t().tray_hotkey, p));
                 let mut tray = self.settings.close_to_tray;
-                if theme::checkbox(ui, &mut tray, egui::RichText::new("Keep running in the tray when the window is closed").color(p.text)).changed() {
+                if theme::checkbox(ui, &mut tray, egui::RichText::new(i18n::t().keep_tray).color(p.text)).changed() {
                     self.settings.close_to_tray = tray;
                     self.save();
                 }
                 ui.horizontal(|ui| {
                     let mut on = self.settings.hotkey.is_some();
-                    if theme::checkbox(ui, &mut on, egui::RichText::new("Quick search hotkey").color(p.text)).changed() {
+                    if theme::checkbox(ui, &mut on, egui::RichText::new(i18n::t().quick_hotkey).color(p.text)).changed() {
                         self.settings.hotkey = if on { Some(keys::DEFAULT_HOTKEY) } else { None };
                         self.capturing_hotkey = false;
                         self.save();
                     }
                     if let Some(hk) = self.settings.hotkey {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let text = if self.capturing_hotkey { "Press keys".to_owned() } else { hk.label() };
-                            if theme::keycap(ui, &text, self.capturing_hotkey, p).on_hover_text("Click, then press the new keys").clicked() {
+                            let text = if self.capturing_hotkey { i18n::t().press_keys.to_owned() } else { hk.label() };
+                            if theme::keycap(ui, &text, self.capturing_hotkey, p).on_hover_text(i18n::t().hotkey_tip).clicked() {
                                 self.capturing_hotkey = !self.capturing_hotkey;
                                 self.hotkey_message = None;
                             }
@@ -1595,16 +1641,31 @@ impl App {
                 if let Some(m) = &self.hotkey_message {
                     theme::icon_note(ui, Icon::Info, m, p.accent_text, p.muted);
                 } else if self.settings.hotkey.is_some() && self.live() && winsys::hotkey_failed() && !self.capturing_hotkey {
-                    theme::icon_note(ui, Icon::Warning, "Another app already uses these keys. Click them to pick others.", p.warn, p.muted);
+                    theme::icon_note(ui, Icon::Warning, i18n::t().hotkey_conflict, p.warn, p.muted);
                 } else if self.settings.hotkey.is_some() {
-                    theme::note(ui, "Opens a small search box from anywhere. Type, press Enter, and the code is copied.", p);
+                    theme::note(ui, i18n::t().hotkey_note, p);
+                }
+            });
+            // Language.
+            theme::card_ui(ui, p, |ui| {
+                ui.label(theme::card_title(i18n::t().language, p));
+                let mut chosen = self.lang;
+                egui::ComboBox::from_id_salt("language")
+                    .selected_text(self.lang.name())
+                    .show_ui(ui, |ui| {
+                        for lang in Lang::ALL {
+                            ui.selectable_value(&mut chosen, lang, lang.name());
+                        }
+                    });
+                if chosen != self.lang {
+                    self.set_language(chosen, ui.ctx());
                 }
             });
             // About.
             theme::card_ui(ui, p, |ui| {
-                ui.label(theme::card_title("About these codes", p));
-                theme::note(ui, "A setup key is the secret a site gives you when you turn on two-step sign-in, as a QR code or as letters and digits. The app turns it into a new code every 30 seconds.", p);
-                theme::note(ui, "Keys are encrypted with your Windows account and never leave this PC. The app does not do push approvals or number matching; those need the company's own app.", p);
+                ui.label(theme::card_title(i18n::t().about_codes, p));
+                theme::note(ui, i18n::t().about_1, p);
+                theme::note(ui, i18n::t().about_2, p);
             });
         });
     }
@@ -1612,18 +1673,18 @@ impl App {
     fn set_pin_ui(&mut self, ui: &mut egui::Ui, pin: &mut String, again: &mut String, error: &mut Option<String>) {
         let p = theme::palette(ui.ctx());
         let changing = self.lock_enabled();
-        if theme::page_header(ui, if changing { "Change PIN" } else { "Turn on lock" }, p) {
+        if theme::page_header(ui, if changing { i18n::t().change_pin } else { i18n::t().turn_on_lock }, p) {
             self.go(Page::Settings);
         }
         ui.add_space(8.0);
         let mut submit = false;
         theme::card_ui(ui, p, |ui| {
-            theme::note(ui, "The PIN opens the app when Windows Hello is not available. Use 4 or more characters.", p);
-            let r = theme::field(ui, "New PIN", pin, "", true, p);
+            theme::note(ui, i18n::t().pin_note, p);
+            let r = theme::field(ui, i18n::t().new_pin, pin, "", true, p);
             if pin.is_empty() && again.is_empty() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
-            let r = theme::field(ui, "Type it again", again, "", true, p);
+            let r = theme::field(ui, i18n::t().type_again, again, "", true, p);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit = true;
             }
@@ -1633,15 +1694,15 @@ impl App {
             theme::banner(ui, Icon::Warning, e, p.error, p.error_soft);
         }
         ui.add_space(theme::CARD_GAP);
-        let label = if changing { "Save PIN" } else { "Turn on lock" };
+        let label = if changing { i18n::t().save_pin } else { i18n::t().turn_on_lock };
         if theme::primary(ui, label, true, p).clicked() {
             submit = true;
         }
         if submit {
             if !vault::pin_is_acceptable(pin) {
-                *error = Some("Use 4 to 32 characters, with no spaces.".into());
+                *error = Some(i18n::t().pin_bad.into());
             } else if pin != again {
-                *error = Some("The two PINs are different. Type them again.".into());
+                *error = Some(i18n::t().pins_differ.into());
                 again.clear();
             } else {
                 match vault::hash_pin(pin) {
@@ -1653,7 +1714,7 @@ impl App {
                         again.clear();
                         self.go(Page::Settings);
                     }
-                    None => *error = Some("The PIN could not be set. Try again.".into()),
+                    None => *error = Some(i18n::t().pin_failed.into()),
                 }
             }
         }
@@ -1662,40 +1723,40 @@ impl App {
     fn export_ui(&mut self, ui: &mut egui::Ui, password: &mut String, again: &mut String, error: &mut Option<String>, saved: &mut Option<PathBuf>) {
         let p = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
-        if theme::page_header(ui, "Save a backup", p) {
+        if theme::page_header(ui, i18n::t().save_a_backup, p) {
             self.go(Page::Settings);
         }
         ui.add_space(8.0);
         if let Some(path) = saved.as_ref() {
-            theme::banner(ui, Icon::Check, &format!("Backup saved to {}", path.display()), p.success, p.success_soft);
+            theme::banner(ui, Icon::Check, &fill(i18n::t().backup_saved, &[("path", &path.display().to_string())]), p.success, p.success_soft);
             ui.add_space(theme::CARD_GAP);
-            theme::note(ui, "Keep the file somewhere other than this PC, such as a USB stick, and the password somewhere else again.", p);
+            theme::note(ui, i18n::t().keep_file_note, p);
             ui.add_space(theme::CARD_GAP);
-            if theme::primary(ui, "Done", true, p).clicked() {
+            if theme::primary(ui, i18n::t().done, true, p).clicked() {
                 self.back_to_list();
             }
             return;
         }
         if self.vault.accounts.is_empty() {
-            theme::banner(ui, Icon::Info, "There are no accounts to back up yet.", p.accent_text, p.accent_soft);
+            theme::banner(ui, Icon::Info, i18n::t().no_accounts_to_backup, p.accent_text, p.accent_soft);
             return;
         }
         let count = crate::license::backup_allowance(self.vault.accounts.len(), false);
         let mut submit = false;
         theme::card_ui(ui, p, |ui| {
-            theme::text(ui, &format!("The backup will hold {}, encrypted with this password.", plural(count, "account")), p);
-            let r = theme::field(ui, "Password", password, "", true, p);
+            theme::text(ui, &fill(i18n::t().backup_holds, &[("n", &count.to_string())]), p);
+            let r = theme::field(ui, i18n::t().password, password, "", true, p);
             if password.is_empty() && again.is_empty() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
-            let r = theme::field(ui, "Type it again", again, "", true, p);
+            let r = theme::field(ui, i18n::t().type_again, again, "", true, p);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit = true;
             }
             theme::icon_note(
                 ui,
                 Icon::Warning,
-                "Without this password the backup cannot be opened, and it cannot be reset. Anyone with the file and the password can make your codes.",
+                i18n::t().backup_warning,
                 p.warn,
                 p.muted,
             );
@@ -1707,33 +1768,33 @@ impl App {
         ui.add_space(theme::CARD_GAP);
         if self.busy == Some(Busy::Saving) {
             theme::card_ui(ui, p, |ui| {
-                ui.label(theme::card_title("Encrypting and saving", p));
+                ui.label(theme::card_title(i18n::t().encrypting, p));
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
                 theme::progress_track(ui.painter(), r, None, ui.input(|i| i.time), p);
             });
             ctx.request_repaint();
             return;
         }
-        if theme::primary_icon_button(ui, Icon::Save, "Save backup", true, ui.available_width(), theme::PRIMARY_HEIGHT, p).clicked() {
+        if theme::primary_icon_button(ui, Icon::Save, i18n::t().save_backup, true, ui.available_width(), theme::PRIMARY_HEIGHT, p).clicked() {
             submit = true;
         }
         if !submit || !self.live() {
             return;
         }
         if password.chars().count() < backup::MIN_PASSWORD {
-            *error = Some(format!("Use a password of at least {} characters.", backup::MIN_PASSWORD));
+            *error = Some(fill(i18n::t().password_short, &[("n", &backup::MIN_PASSWORD.to_string())]));
             return;
         }
         if password != again {
-            *error = Some("The two passwords are different. Type them again.".into());
+            *error = Some(i18n::t().passwords_differ.into());
             again.clear();
             return;
         }
         let stamp = chrono_like_date(self.now() as u64);
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Save a backup")
-            .set_file_name(format!("Authenticator backup {stamp}.{}", backup::EXTENSION))
-            .add_filter("Authenticator backup", &[backup::EXTENSION])
+            .set_title(i18n::t().save_a_backup)
+            .set_file_name(format!("{}.{}", fill(i18n::t().backup_file_name, &[("date", &stamp)]), backup::EXTENSION))
+            .add_filter(i18n::t().backup_filter, &[backup::EXTENSION])
             .save_file()
         else {
             return;
@@ -1744,7 +1805,7 @@ impl App {
             let result = backup::encrypt(&accounts, &pw, backup::DEFAULT_COST)
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| {
-                    std::fs::write(&path, bytes).map(|_| path).map_err(|e| format!("The file could not be written: {e}"))
+                    std::fs::write(&path, bytes).map(|_| path).map_err(|e| fill(i18n::t().write_failed, &[("error", &e.to_string())]))
                 });
             vault::wipe(pw.into_bytes());
             Done::BackupSaved(result)
@@ -1754,7 +1815,7 @@ impl App {
     fn import_ui(&mut self, ui: &mut egui::Ui, bytes: &mut Vec<u8>, file_name: &str, password: &mut String, error: &mut Option<String>) {
         let p = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
-        if theme::page_header(ui, "Restore a backup", p) {
+        if theme::page_header(ui, i18n::t().restore_backup, p) {
             self.back_to_list();
         }
         ui.add_space(8.0);
@@ -1765,14 +1826,14 @@ impl App {
                 theme::paint_icon(ui.painter(), rect.center(), Icon::Shield, p.accent_text);
                 ui.label(egui::RichText::new(file_name).color(p.text));
             });
-            let r = theme::field(ui, "Backup password", password, "", true, p);
+            let r = theme::field(ui, i18n::t().backup_password, password, "", true, p);
             if password.is_empty() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit = true;
             }
-            theme::note(ui, "Accounts already in the list are skipped.", p);
+            theme::note(ui, i18n::t().skipped_note, p);
         });
         if let Some(e) = error.as_ref() {
             ui.add_space(4.0);
@@ -1781,14 +1842,14 @@ impl App {
         ui.add_space(theme::CARD_GAP);
         if self.busy == Some(Busy::Opening) {
             theme::card_ui(ui, p, |ui| {
-                ui.label(theme::card_title("Opening the backup", p));
+                ui.label(theme::card_title(i18n::t().opening_backup, p));
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
                 theme::progress_track(ui.painter(), r, None, ui.input(|i| i.time), p);
             });
             ctx.request_repaint();
             return;
         }
-        if theme::primary(ui, "Open backup", !password.is_empty(), p).clicked() {
+        if theme::primary(ui, i18n::t().open_backup, !password.is_empty(), p).clicked() {
             submit = true;
         }
         if submit && !password.is_empty() && self.busy.is_none() {
@@ -1807,9 +1868,9 @@ impl App {
         let p = theme::palette(ui.ctx());
         ui.horizontal(|ui| {
             let mut auto_update = self.settings.auto_update;
-            let label = egui::RichText::new("Automatically update").font(theme::small()).color(p.muted);
+            let label = egui::RichText::new(i18n::t().auto_update).font(theme::small()).color(p.muted);
             if theme::checkbox(ui, &mut auto_update, label)
-                .on_hover_text("Checks for new versions about once a day and installs them in the background.")
+                .on_hover_text(i18n::t().auto_update_tip)
                 .changed()
             {
                 self.settings.auto_update = auto_update;
@@ -1914,10 +1975,6 @@ fn response_changed(r: &egui::Response) -> bool {
     r.changed()
 }
 
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
-}
-
 fn display_name(p: &Parsed) -> String {
     match (p.issuer.trim().is_empty(), p.name.trim().is_empty()) {
         (false, false) => format!("{} ({})", p.issuer, p.name),
@@ -1999,9 +2056,7 @@ mod tests {
     }
 
     #[test]
-    fn plurals_and_names() {
-        assert_eq!(plural(1, "account"), "1 account");
-        assert_eq!(plural(3, "account"), "3 accounts");
+    fn display_names() {
         let t = Token { secret: vec![1], algorithm: Algorithm::Sha1, digits: 6, kind: Kind::Totp { period: 30 } };
         assert_eq!(display_name(&Parsed { issuer: "A".into(), name: "b".into(), token: t.clone() }), "A (b)");
         assert_eq!(display_name(&Parsed { issuer: "".into(), name: "b".into(), token: t }), "b");

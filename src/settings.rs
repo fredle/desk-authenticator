@@ -31,6 +31,9 @@ pub struct Settings {
     /// Unix seconds of the last encrypted backup, 0 for never.
     #[serde(default)]
     pub last_backup: u64,
+    /// Display language; `None` follows Windows.
+    #[serde(default)]
+    pub language: Option<crate::i18n::Lang>,
 }
 
 fn default_true() -> bool {
@@ -55,6 +58,7 @@ impl Default for Settings {
             close_to_tray: true,
             hotkey: default_hotkey(),
             last_backup: 0,
+            language: None,
         }
     }
 }

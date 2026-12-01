@@ -216,17 +216,22 @@ pub fn apply(ctx: &egui::Context) {
 /// Uses Windows' Segoe UI for the interface, so the app looks at home, with
 /// Windows' East Asian fonts behind it so file names in any script show.
 /// egui's built-in fonts stay as the last fallback.
-pub fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context, languages: &[crate::i18n::Lang]) {
     let fonts_dir = PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into()))
         .join("Fonts");
     let mut fonts = egui::FontDefinitions::default();
-    let add = |fonts: &mut egui::FontDefinitions, file: &str| -> bool {
+    let add = |fonts: &mut egui::FontDefinitions, file: &str, shift: f32| -> bool {
+        if fonts.font_data.contains_key(file) {
+            return true;
+        }
         let Ok(bytes) = std::fs::read(fonts_dir.join(file)) else {
             return false;
         };
-        fonts
-            .font_data
-            .insert(file.to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+        let data = egui::FontData::from_owned(bytes).tweak(egui::FontTweak {
+            y_offset_factor: shift,
+            ..Default::default()
+        });
+        fonts.font_data.insert(file.to_owned(), Arc::new(data));
         true
     };
 
@@ -235,17 +240,35 @@ pub fn install_fonts(ctx: &egui::Context) {
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    if add(&mut fonts, "segoeui.ttf") {
+    if add(&mut fonts, "segoeui.ttf", 0.0) {
         regular.insert(0, "segoeui.ttf".to_owned());
     }
     let mut strong = regular.clone();
-    if add(&mut fonts, "seguisb.ttf") {
+    if add(&mut fonts, "seguisb.ttf", 0.0) {
         strong.insert(0, "seguisb.ttf".to_owned());
     }
+    for lang in languages {
+        // The shift puts mixed text on one baseline: some of these fonts sit
+        // higher on the line than the Latin font.
+        let found = lang
+            .system_fonts()
+            .iter()
+            .find(|(file, shift)| add(&mut fonts, file, *shift));
+        if let Some((file, _)) = found {
+            for list in [&mut regular, &mut strong] {
+                if !list.iter().any(|name| name == file) {
+                    list.push((*file).to_owned());
+                }
+            }
+        }
+    }
     for file in ["YuGothR.ttc", "msyh.ttc", "malgun.ttf"] {
-        if add(&mut fonts, file) {
-            regular.push(file.to_owned());
-            strong.push(file.to_owned());
+        if add(&mut fonts, file, 0.0) {
+            for list in [&mut regular, &mut strong] {
+                if !list.iter().any(|name| name == file) {
+                    list.push(file.to_owned());
+                }
+            }
         }
     }
     fonts.families.insert(FontFamily::Proportional, regular);
@@ -873,7 +896,7 @@ pub fn disclosure(ui: &mut egui::Ui, label: &str, open: bool, p: Palette) -> egu
 pub fn page_header(ui: &mut egui::Ui, title_text: &str, p: Palette) -> bool {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let back = icon_button(ui, Icon::Back, p).on_hover_text("Back (Esc)").clicked();
+        let back = icon_button(ui, Icon::Back, p).on_hover_text(crate::i18n::t().back_tip).clicked();
         ui.label(egui::RichText::new(title_text).font(FontId::new(18.0, semibold())).color(p.text));
         back
     })

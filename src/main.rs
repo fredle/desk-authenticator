@@ -10,6 +10,7 @@
 mod app;
 mod backup;
 mod feedback;
+mod i18n;
 mod import;
 mod keys;
 mod license;

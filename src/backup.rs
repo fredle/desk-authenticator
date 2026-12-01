@@ -66,10 +66,10 @@ pub enum BackupError {
 impl std::fmt::Display for BackupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BackupError::NotABackup => write!(f, "This file is not an Authenticator backup."),
-            BackupError::WrongPasswordOrDamaged => write!(f, "The password is wrong, or the file is damaged."),
-            BackupError::TooCostly => write!(f, "This backup asks for more memory than the app allows. It was not opened."),
-            BackupError::Internal => write!(f, "The backup could not be made. Try again."),
+            BackupError::NotABackup => f.write_str(crate::i18n::t().not_a_backup),
+            BackupError::WrongPasswordOrDamaged => f.write_str(crate::i18n::t().wrong_password),
+            BackupError::TooCostly => f.write_str(crate::i18n::t().too_costly),
+            BackupError::Internal => f.write_str(crate::i18n::t().backup_internal),
         }
     }
 }
