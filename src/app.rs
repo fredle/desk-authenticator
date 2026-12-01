@@ -190,7 +190,7 @@ impl App {
         let shots = Shots::from_args(args);
         let settings = crate::settings::load();
         // Screenshots are always in English.
-        let lang = if shots.is_some() { Lang::En } else { settings.language.unwrap_or_else(Lang::system) };
+        let lang = if shots.is_some() { crate::shots::lang_from_args(args).unwrap_or(Lang::En) } else { settings.language.unwrap_or_else(Lang::system) };
         i18n::set_current(lang);
         theme::install_fonts(ctx, &[lang, Lang::system()]);
         // For checking both looks without changing Windows' setting.
@@ -1469,7 +1469,7 @@ impl App {
         let text_left = rect.left() + 88.0;
         let t = painter.layout_no_wrap(i18n::t().codes_locked.into(), egui::FontId::new(19.0, theme::semibold()), p.text);
         let sub_text = if hello { i18n::t().unlock_sub_hello } else { i18n::t().unlock_sub_pin };
-        let s = painter.layout_no_wrap(sub_text.into(), theme::body(), p.muted);
+        let s = painter.layout(sub_text.into(), theme::body(), p.muted, (rect.right() - text_left - 8.0).max(120.0));
         let top = rect.center().y - (t.size().y + s.size().y + 2.0) / 2.0;
         let th = t.size().y;
         painter.galley(egui::pos2(text_left, top), t, p.text);
@@ -1866,24 +1866,28 @@ impl App {
 
     fn footer(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
-        ui.horizontal(|ui| {
-            let mut auto_update = self.settings.auto_update;
-            let label = egui::RichText::new(i18n::t().auto_update).font(theme::small()).color(p.muted);
-            if theme::checkbox(ui, &mut auto_update, label)
-                .on_hover_text(i18n::t().auto_update_tip)
-                .changed()
-            {
-                self.settings.auto_update = auto_update;
-                self.save();
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("v{}", self.version))
-                        .font(theme::small())
-                        .color(p.muted),
-                );
-                ui.add_space(8.0);
-                self.feedback.link(ui);
+        // The right side is laid out first so a long translation of the
+        // checkbox is cut short instead of running under it.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(format!("v{}", self.version))
+                    .font(theme::small())
+                    .color(p.muted),
+            );
+            ui.add_space(8.0);
+            self.feedback.link(ui);
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                let mut auto_update = self.settings.auto_update;
+                let label = egui::RichText::new(i18n::t().auto_update).font(theme::small()).color(p.muted);
+                if theme::checkbox(ui, &mut auto_update, label)
+                    .on_hover_text(i18n::t().auto_update_tip)
+                    .changed()
+                {
+                    self.settings.auto_update = auto_update;
+                    self.save();
+                }
             });
         });
     }

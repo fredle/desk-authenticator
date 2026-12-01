@@ -78,6 +78,30 @@ pub fn theme_from_args(args: &[String]) -> Option<egui::Theme> {
     }
 }
 
+/// The language asked for with `--lang <code>` (de, ru, ja, ...), so the
+/// layout can be checked without changing Windows' language.
+pub fn lang_from_args(args: &[String]) -> Option<crate::i18n::Lang> {
+    use crate::i18n::Lang;
+    let at = args.iter().position(|a| a == "--lang")?;
+    Some(match args.get(at + 1)?.to_lowercase().as_str() {
+        "en" => Lang::En,
+        "de" => Lang::De,
+        "fr" => Lang::Fr,
+        "es" => Lang::Es,
+        "it" => Lang::It,
+        "pt" => Lang::Pt,
+        "nl" => Lang::Nl,
+        "pl" => Lang::Pl,
+        "tr" => Lang::Tr,
+        "ru" => Lang::Ru,
+        "ja" => Lang::Ja,
+        "ko" => Lang::Ko,
+        "zh" | "zh-hans" => Lang::ZhHans,
+        "zh-hant" => Lang::ZhHant,
+        _ => return None,
+    })
+}
+
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &byte in bytes {
