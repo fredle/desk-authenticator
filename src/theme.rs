@@ -683,8 +683,15 @@ pub fn rule(ui: &mut egui::Ui, p: Palette) {
     ui.painter().rect_filled(rect, 0, p.border);
 }
 
+/// A text link in a given font, in the hyperlink colour (used by src/rate.rs).
+pub fn link(ui: &mut egui::Ui, text: &str, font: FontId) -> egui::Response {
+    let text = egui::RichText::new(text).font(font).color(ui.visuals().hyperlink_color);
+    ui.add(egui::Label::new(text).sense(Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A text link in the accent colour.
-pub fn link(ui: &mut egui::Ui, text: &str, p: Palette) -> egui::Response {
+pub fn accent_link(ui: &mut egui::Ui, text: &str, p: Palette) -> egui::Response {
     let response = ui.add(egui::Label::new(egui::RichText::new(text).color(p.accent_text)).sense(Sense::click()));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

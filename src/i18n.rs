@@ -30,6 +30,26 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// The code `rate.rs` uses to pick its words.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::De => "de",
+            Lang::Fr => "fr",
+            Lang::Es => "es",
+            Lang::It => "it",
+            Lang::Pt => "pt",
+            Lang::Nl => "nl",
+            Lang::Pl => "pl",
+            Lang::Tr => "tr",
+            Lang::Ru => "ru",
+            Lang::Ja => "ja",
+            Lang::Ko => "ko",
+            Lang::ZhHans => "zh-Hans",
+            Lang::ZhHant => "zh-Hant",
+        }
+    }
+
     pub const ALL: [Lang; 14] = [
         Lang::En,
         Lang::De,

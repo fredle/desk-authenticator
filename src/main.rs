@@ -17,6 +17,7 @@ mod license;
 mod migration;
 mod otp;
 mod qr;
+mod rate;
 mod settings;
 mod vault;
 mod winsys;

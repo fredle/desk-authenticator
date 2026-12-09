@@ -30,6 +30,8 @@ const QUICK_SIZE: [f32; 2] = [400.0, 460.0];
 const SHOT_SCENES: usize = 4;
 /// A copied code leaves the clipboard after this long.
 const CLIPBOARD_SECONDS: u64 = 30;
+/// The app's Microsoft Store ID, for the "Rate it on the Store" line (src/rate.rs).
+const STORE_ID: &str = "XPFBGXDN547P7K";
 /// Wrong PINs allowed before the app makes you wait.
 const FREE_ATTEMPTS: u32 = 5;
 /// The lock-after choices, in minutes.
@@ -138,6 +140,8 @@ struct Notice {
 pub struct App {
     settings: crate::settings::Settings,
     lang: Lang,
+    /// The "Rate it on the Store" line (src/rate.rs).
+    rate: crate::rate::RatePrompt,
     version: String,
     shots: Option<Shots>,
     feedback: crate::feedback::Feedback,
@@ -227,6 +231,7 @@ impl App {
         let mut app = Self {
             settings,
             lang,
+            rate: Default::default(),
             version: crate::update::current_version(),
             shots,
             feedback: {
@@ -495,7 +500,10 @@ impl App {
                     self.busy = None;
                     match result {
                         Ok(texts) => self.found(texts, Source::Picture, i18n::t().no_qr_picture),
-                        Err(e) => self.go(Page::Add { error: Some(e) }),
+                        Err(e) => {
+                            self.rate.bad_moment();
+                            self.go(Page::Add { error: Some(e) });
+                        }
                     }
                 }
                 Done::BackupSaved(result) => {
@@ -510,7 +518,10 @@ impl App {
                                 self.settings.last_backup = self.now() as u64;
                                 self.save();
                             }
-                            Err(e) => *error = Some(e),
+                            Err(e) => {
+                                self.rate.bad_moment();
+                                *error = Some(e);
+                            }
                         }
                     }
                 }
@@ -519,6 +530,7 @@ impl App {
                     match result {
                         Ok(accounts) => self.review(accounts, Source::Backup, None),
                         Err(e) => {
+                            self.rate.bad_moment();
                             if let Page::Import { error, password, .. } = &mut self.page {
                                 *error = Some(e.to_string());
                                 password.clear();
@@ -557,6 +569,7 @@ impl App {
             } else {
                 none_message.to_owned()
             };
+            self.rate.bad_moment();
             self.go(Page::Add { error: Some(message) });
             return;
         }
@@ -664,6 +677,10 @@ impl App {
             winsys::clear_clipboard_later(sequence, Duration::from_secs(CLIPBOARD_SECONDS));
         }
         self.copied = Some((id, Instant::now() + Duration::from_millis(2500)));
+        // Copying a live code is the app doing its job: a good moment.
+        if self.live() && self.rate.good_moment(&mut self.settings.rate, &self.version, STORE_ID) {
+            self.save();
+        }
         if self.quick {
             self.leave_quick_after_copy = true;
         }
@@ -928,7 +945,7 @@ impl App {
                     let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
                     theme::paint_icon(ui.painter(), rect.center(), Icon::Warning, p.warn);
                     ui.label(egui::RichText::new(i18n::t().no_backup_yet).font(theme::small()).color(p.muted));
-                    if theme::link(ui, i18n::t().save_a_backup, p).clicked() {
+                    if theme::accent_link(ui, i18n::t().save_a_backup, p).clicked() {
                         self.go(Page::Export { password: String::new(), again: String::new(), error: None, saved: None });
                     }
                 });
@@ -1157,7 +1174,7 @@ impl App {
             theme::note(ui, i18n::t().moving_body, p);
             ui.horizontal(|ui| {
                 theme::note(ui, i18n::t().have_backup, p);
-                if theme::link(ui, i18n::t().restore_backup, p).clicked() {
+                if theme::accent_link(ui, i18n::t().restore_backup, p).clicked() {
                     self.choose_backup_file();
                 }
             });
@@ -1235,7 +1252,10 @@ impl App {
                         self.back_to_list();
                     }
                 }
-                Err(e) => *error = Some(e),
+                Err(e) => {
+                    self.rate.bad_moment();
+                    *error = Some(e);
+                }
             }
         }
     }
@@ -1866,6 +1886,10 @@ impl App {
 
     fn footer(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
+        let busy = self.busy.is_some();
+        if self.live() && self.rate.show(ui, &mut self.settings.rate, STORE_ID, Some(self.lang.code()), busy) {
+            self.save();
+        }
         // The right side is laid out first so a long translation of the
         // checkbox is cut short instead of running under it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
