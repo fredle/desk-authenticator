@@ -67,7 +67,7 @@ Stored locally in %LOCALAPPDATA%\DeskAuthenticator:
 
 Backup files are written only where you choose, encrypted with your password (Argon2id and XChaCha20-Poly1305).
 
-Network calls: an update check against GitHub Releases about once a day, which can be switched off with "Automatically update" in the window. Nothing about your accounts or codes is ever sent. No telemetry, analytics, accounts or advertising.
+Network calls: an update check against dl.highbough.org about once a day, which can be switched off with "Automatically update" in the window. Nothing about your accounts or codes is ever sent. No telemetry, analytics, accounts or advertising.
 
 Screen reading: "Scan the screen" captures your monitors once, when you press it, to look for a QR code. The picture stays in memory, is never saved or sent, and is discarded straight after.
 

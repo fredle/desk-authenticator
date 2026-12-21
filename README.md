@@ -64,7 +64,7 @@ codes, somewhere else.
 - No account, no telemetry, no analytics, no ads.
 - Keys never leave the PC except in a backup file you save yourself, or a QR
   code you choose to show.
-- Network use: a check for updates against GitHub Releases about once a day
+- Network use: a check for updates against dl.highbough.org about once a day
   (can be switched off), and a feedback note only if you write one and press
   Send. Nothing about your accounts is ever sent.
 
