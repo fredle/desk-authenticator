@@ -6,11 +6,11 @@ Authenticator - 2FA Codes for PC
 
 ## Short description
 
-Two-factor sign-in codes on your PC, kept offline and locked with Windows Hello.
+Get your six-digit 2FA sign-in codes on your Windows PC, no phone needed. Free. Codes work offline, with an optional Windows Hello lock.
 
 ## Description
 
-Work, school and bank sites ask for a six-digit code each time you sign in. If your phone is in another room, out of battery, or you would rather not put work accounts on it, this app makes the same codes on your PC.
+Authenticator - 2FA Codes for PC gives you the six-digit codes for signing in to your accounts, right on your Windows PC. It is free, and works with sites that let you use an authenticator app. Use it when your phone is in another room or out of battery, or when you would rather not put work accounts on it.
 
 Adding an account takes a few seconds. When a site shows its QR code, choose Add account and Scan the screen: the app finds the code on any monitor. You can also open a screenshot or photo of a QR code, or type the setup key the site gives under it. Moving from a phone? The transfer QR codes that phone authenticator apps export carry all your accounts at once, and the app reads those too.
 
@@ -22,7 +22,11 @@ Close the window and the app waits in the tray. Press Ctrl+Alt+K anywhere and a 
 
 Everything stays on your PC. Keys are encrypted with your Windows account, and the app never sends them anywhere. Because the codes live only on this PC, the app reminds you to save a backup: one file, encrypted with a password you choose, that restores every account on a new PC. A single account can also be shown as a QR code to move it to a phone.
 
-What it does not do: push approvals and number matching only work in the company's own app, and this is not a password manager. No account, no cloud sync, no ads and no telemetry.
+Available in 14 languages: English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Turkish, Russian, Japanese, Korean and Chinese (Simplified and Traditional). It follows your Windows display language, or you can pick one in Settings.
+
+What it does not do: push approvals and number matching only work in the company's own app, and this is not a password manager.
+
+No account, no cloud sync, no ads and no telemetry. Codes are made without a connection. The app checks dl.highbough.org for updates about once a day, and you can switch that off.
 
 ## Product features
 
@@ -47,13 +51,13 @@ What it does not do: push approvals and number matching only work in the company
 
 ## Search terms
 
-- authenticator
+- authenticator for pc
 - 2fa
 - two factor authentication
 - totp
 - otp codes
 - verification code
-- mfa
+- totp for pc
 
 ## Category and subcategory
 
