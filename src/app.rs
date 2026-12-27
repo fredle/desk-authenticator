@@ -841,7 +841,10 @@ impl App {
         // Header: search, the main action, settings.
         let search_response = ui
             .horizontal(|ui| {
-                let side = if self.quick { 0.0 } else { 150.0 + if self.lock_enabled() { 36.0 } else { 0.0 } + 36.0 };
+                // The add button grows with its words (German, Russian), so leave it that room.
+                let add_text = ui.painter().layout_no_wrap(i18n::t().add_account.to_owned(), egui::FontId::new(15.0, theme::semibold()), p.on_accent).size().x;
+                let add = (add_text + 52.0).max(142.0);
+                let side = if self.quick { 0.0 } else { add + 8.0 + if self.lock_enabled() { 36.0 } else { 0.0 } + 36.0 };
                 let width = ui.available_width() - side;
                 let response = theme::search_field(ui, &mut self.search, i18n::t().search_accounts, width, p);
                 if !self.quick {
@@ -851,10 +854,10 @@ impl App {
                     {
                         self.go(Page::Add { error: None });
                     }
-                    if self.lock_enabled() && theme::icon_button(ui, Icon::Lock, p).on_hover_text(i18n::t().lock_now_tip).clicked() {
+                    if self.lock_enabled() && theme::icon_button(ui, Icon::Lock, i18n::t().lock_now_tip, p).on_hover_text(i18n::t().lock_now_tip).clicked() {
                         self.lock_now();
                     }
-                    if theme::icon_button(ui, Icon::Settings, p).on_hover_text(i18n::t().settings).clicked() {
+                    if theme::icon_button(ui, Icon::Settings, i18n::t().settings, p).on_hover_text(i18n::t().settings).clicked() {
                         self.go(Page::Settings);
                     }
                 }
@@ -938,6 +941,14 @@ impl App {
                     }
                 }
             });
+            if let Some(hk) = self.settings.hotkey
+                && !self.quick
+                && self.live()
+                && !winsys::hotkey_failed()
+            {
+                ui.add_space(theme::CARD_GAP);
+                theme::note(ui, &fill(i18n::t().hotkey_hint, &[("keys", &hk.label())]), p);
+            }
             if !self.quick && self.settings.last_backup == 0 && !self.vault.accounts.is_empty() {
                 ui.add_space(theme::CARD_GAP);
                 ui.horizontal_wrapped(|ui| {
@@ -1014,7 +1025,7 @@ impl App {
             }
             None => {
                 let r = egui::Rect::from_center_size(ring_c, vec2(28.0, 28.0));
-                let next = ui.put(r, |ui: &mut egui::Ui| theme::icon_button(ui, Icon::Next, p)).on_hover_text(i18n::t().next_code);
+                let next = ui.put(r, |ui: &mut egui::Ui| theme::icon_button(ui, Icon::Next, i18n::t().next_code, p)).on_hover_text(i18n::t().next_code);
                 if next.clicked() {
                     action = Some(RowAction::Next(id));
                 }
@@ -1030,6 +1041,8 @@ impl App {
         let sub_color = if copied { p.success } else { p.muted };
         let sub = theme::truncated(ui.painter(), &sub_text, theme::small(), sub_color, width - if copied { 18.0 } else { 0.0 });
         let has_sub = !sub_text.is_empty();
+        let spoken = [account.title(), &sub_text, &otp::group_code(&code)].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<&str>>().join(", ");
+        theme::named(&response, egui::WidgetType::Button, &spoken);
         let total = title.size().y + if has_sub { sub.size().y + 1.0 } else { 0.0 };
         let top = rect.center().y - total / 2.0;
         let title_h = title.size().y;
@@ -1046,6 +1059,7 @@ impl App {
         // The menu button shows on the row under the pointer or selected;
         // right-click opens the same menu anywhere on the row.
         let more = ui.interact(more_rect, ui.id().with(("more", id)), egui::Sense::click());
+        theme::named(&more, egui::WidgetType::Button, &format!("{}: {}", account.title(), i18n::t().more));
         if more.hovered() {
             ui.painter().circle_filled(more_rect.center(), 14.0, p.track);
         }
@@ -1096,7 +1110,7 @@ impl App {
         let p = theme::palette(ui.ctx());
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::icon_button(ui, Icon::Settings, p).on_hover_text(i18n::t().settings).clicked() {
+                if theme::icon_button(ui, Icon::Settings, i18n::t().settings, p).on_hover_text(i18n::t().settings).clicked() {
                     self.go(Page::Settings);
                 }
             });
@@ -1172,7 +1186,7 @@ impl App {
         theme::card_ui(ui, p, |ui| {
             ui.label(theme::card_title(i18n::t().moving_title, p));
             theme::note(ui, i18n::t().moving_body, p);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 theme::note(ui, i18n::t().have_backup, p);
                 if theme::accent_link(ui, i18n::t().restore_backup, p).clicked() {
                     self.choose_backup_file();
@@ -1288,6 +1302,11 @@ impl App {
                     }
                     let title = if item.parsed.issuer.is_empty() { item.parsed.name.clone() } else { item.parsed.issuer.clone() };
                     let sub = if item.parsed.issuer.is_empty() { String::new() } else { item.parsed.name.clone() };
+                    let mut spoken = if sub.is_empty() { title.clone() } else { format!("{title}, {sub}") };
+                    if item.duplicate {
+                        spoken = format!("{spoken}, {}", i18n::t().already_added);
+                    }
+                    theme::named_toggle(&response, egui::WidgetType::Checkbox, item.include && !item.duplicate, &spoken);
                     // A drawn check box at the right.
                     let box_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
                     if item.duplicate {

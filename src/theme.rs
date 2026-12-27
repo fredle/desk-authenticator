@@ -295,6 +295,18 @@ pub fn section_label(ui: &mut egui::Ui, text: &str, p: Palette) {
     );
 }
 
+/// Tells a screen reader what a drawn control is and what it is called.
+pub fn named(response: &egui::Response, kind: egui::WidgetType, label: &str) {
+    let enabled = response.enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(kind, enabled, label));
+}
+
+/// The same for something that is ticked or chosen.
+pub fn named_toggle(response: &egui::Response, kind: egui::WidgetType, on: bool, label: &str) {
+    let enabled = response.enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(kind, enabled, on, label));
+}
+
 /// The one filled button on the screen: the thing to press next.
 pub fn primary_button<'a>(p: Palette, text: impl Into<String>, enabled: bool, width: f32) -> egui::Button<'a> {
     let label = egui::RichText::new(text)
@@ -531,8 +543,9 @@ pub fn paint_icon(painter: &egui::Painter, centre: Pos2, icon: Icon, color: Colo
 }
 
 /// A round, borderless icon button with a soft hover disc.
-pub fn icon_button(ui: &mut egui::Ui, icon: Icon, p: Palette) -> egui::Response {
+pub fn icon_button(ui: &mut egui::Ui, icon: Icon, name: &str, p: Palette) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    named(&response, egui::WidgetType::Button, name);
     let hot = ui
         .ctx()
         .animate_bool_with_time(response.id, response.hovered(), 0.12);
@@ -587,6 +600,7 @@ pub fn segmented(ui: &mut egui::Ui, id: egui::Id, labels: &[&str], selected: usi
             chosen = Some(i);
         }
         let on = i == selected;
+        named_toggle(&response, egui::WidgetType::RadioButton, on, label);
         if response.hovered() && !on {
             ui.painter().rect_filled(cell, CONTROL_RADIUS - 2, p.surface.gamma_multiply(0.7));
         }
@@ -706,6 +720,7 @@ pub fn icon_text_button(ui: &mut egui::Ui, icon: Icon, text: &str, p: Palette) -
 pub fn plain_button(ui: &mut egui::Ui, text: &str, p: Palette) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), body(), p.text);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, CONTROL_HEIGHT), Sense::click());
+    named(&response, egui::WidgetType::Button, text);
     let enabled = ui.is_enabled();
     let hovered = response.hovered() && enabled;
     ui.painter().rect_filled(rect, CONTROL_RADIUS, if hovered { p.control_hover } else { p.control });
@@ -730,6 +745,7 @@ fn tinted_button(ui: &mut egui::Ui, icon: Icon, text: &str, fg: Color32, icon_fg
     let galley = ui.painter().layout_no_wrap(text.to_owned(), body(), fg);
     let size = vec2(galley.size().x + 44.0, CONTROL_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    named(&response, egui::WidgetType::Button, text);
     let enabled = ui.is_enabled();
     let hovered = response.hovered() && enabled;
     ui.painter().rect_filled(rect, CONTROL_RADIUS, if hovered { p.control_hover } else { p.control });
@@ -752,6 +768,7 @@ pub fn primary_icon_button(ui: &mut egui::Ui, icon: Icon, text: &str, enabled: b
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), p.on_accent);
     let w = width.max(galley.size().x + 52.0);
     let (rect, response) = ui.allocate_exact_size(vec2(w, height), if enabled { Sense::click() } else { Sense::hover() });
+    named(&response, egui::WidgetType::Button, text);
     let hovered = response.hovered() && enabled;
     let fill = if !enabled {
         p.track
@@ -775,6 +792,7 @@ pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool, p: Palette) -> egui
     let width = ui.available_width();
     let font = FontId::new(15.0, semibold());
     let (rect, response) = ui.allocate_exact_size(vec2(width, PRIMARY_HEIGHT), if enabled { Sense::click() } else { Sense::hover() });
+    named(&response, egui::WidgetType::Button, text);
     let hovered = response.hovered() && enabled;
     let fill = if !enabled {
         p.track
@@ -857,6 +875,7 @@ pub fn choice(ui: &mut egui::Ui, id: egui::Id, labels: &[&str], selected: usize,
             chosen = Some(i);
         }
         let on = i == selected;
+        named_toggle(&response, egui::WidgetType::RadioButton, on, label);
         let fg = if on { p.accent_text } else if response.hovered() { p.text } else { p.muted };
         let font = if on { FontId::new(13.5, semibold()) } else { FontId::new(13.5, FontFamily::Proportional) };
         let galley = truncated(ui.painter(), label, font, fg, cell.width() - 8.0);
@@ -872,6 +891,7 @@ pub fn keycap(ui: &mut egui::Ui, text: &str, capturing: bool, p: Palette) -> egu
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), p.text);
     let size = vec2((galley.size().x + 24.0).max(56.0), CONTROL_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    named(&response, egui::WidgetType::Button, text);
     let (fill, edge, fg) = if capturing {
         (p.accent_soft, p.accent, p.accent_text)
     } else if response.hovered() {
@@ -891,6 +911,7 @@ pub fn keycap(ui: &mut egui::Ui, text: &str, capturing: bool, p: Palette) -> egu
 /// The clickable header of a section whose body can be hidden.
 pub fn disclosure(ui: &mut egui::Ui, label: &str, open: bool, p: Palette) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    named(&response, egui::WidgetType::Button, label);
     let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
     let color = if response.hovered() { p.text } else { p.muted };
     paint_icon(ui.painter(), pos2(rect.left() + 6.0, rect.center().y), chevron, color);
@@ -903,7 +924,7 @@ pub fn disclosure(ui: &mut egui::Ui, label: &str, open: bool, p: Palette) -> egu
 pub fn page_header(ui: &mut egui::Ui, title_text: &str, p: Palette) -> bool {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let back = icon_button(ui, Icon::Back, p).on_hover_text(crate::i18n::t().back_tip).clicked();
+        let back = icon_button(ui, Icon::Back, crate::i18n::t().back_tip, p).on_hover_text(crate::i18n::t().back_tip).clicked();
         ui.label(egui::RichText::new(title_text).font(FontId::new(18.0, semibold())).color(p.text));
         back
     })
@@ -914,6 +935,7 @@ pub fn page_header(ui: &mut egui::Ui, title_text: &str, p: Palette) -> bool {
 pub fn menu_item(ui: &mut egui::Ui, icon: Icon, text: &str, danger: bool, p: Palette) -> egui::Response {
     let width = 190.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    named(&response, egui::WidgetType::Button, text);
     if response.hovered() {
         ui.painter().rect_filled(rect, 6, p.hover);
     }
@@ -927,7 +949,14 @@ pub fn menu_item(ui: &mut egui::Ui, icon: Icon, text: &str, danger: bool, p: Pal
 /// A large choice tile with an icon, a title and one line under it. The
 /// `main` one is filled with the accent: the screen's one primary action.
 pub fn choice_tile(ui: &mut egui::Ui, icon: Icon, title_text: &str, line: &str, main: bool, p: Palette) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
+    // The line under the title may wrap to two lines, so the tile is sized from it.
+    let tile = ui.available_width();
+    let text_width = tile - 96.0;
+    let sub_height = ui.painter().layout(line.to_owned(), small(), Color32::PLACEHOLDER, text_width).size().y;
+    let title_height = ui.painter().layout_no_wrap(title_text.to_owned(), FontId::new(15.0, semibold()), Color32::PLACEHOLDER).size().y;
+    let height = (title_height + sub_height + 22.0).max(64.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(tile, height), Sense::click());
+    named(&response, egui::WidgetType::Button, &format!("{title_text}. {line}"));
     let hovered = response.hovered() && ui.is_enabled();
     let (fill, fg, sub, icon_fg, icon_bg) = if main {
         let fill = if hovered { p.accent.gamma_multiply(0.92) } else { p.accent };
@@ -950,7 +979,7 @@ pub fn choice_tile(ui: &mut egui::Ui, icon: Icon, title_text: &str, line: &str, 
     let left = rect.left() + 64.0;
     let width = rect.right() - left - 32.0;
     let t = truncated(ui.painter(), title_text, FontId::new(15.0, semibold()), fg, width);
-    let s = truncated(ui.painter(), line, small(), sub, width);
+    let s = ui.painter().layout(line.to_owned(), small(), sub, width);
     let top = rect.center().y - (t.size().y + s.size().y + 2.0) / 2.0;
     let t_h = t.size().y;
     ui.painter().galley(pos2(left, top), t, fg);

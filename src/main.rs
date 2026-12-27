@@ -20,6 +20,7 @@ mod qr;
 mod rate;
 mod settings;
 mod vault;
+mod verify;
 mod winsys;
 mod shots;
 mod theme;
