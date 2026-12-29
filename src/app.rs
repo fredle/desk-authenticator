@@ -1909,9 +1909,12 @@ impl App {
         if self.live() && self.rate.show(ui, &mut self.settings.rate, STORE_ID, Some(self.lang.code()), busy) {
             self.save();
         }
-        // The right side is laid out first so a long translation of the
-        // checkbox is cut short instead of running under it.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // The right side is laid out first, and the checkbox goes beside it
+        // only if its whole label fits; a long translation gets its own row.
+        let mut beside = false;
+        // The row is one line high: a centred layout on its own takes all the height there is.
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(format!("v{}", self.version))
                     .font(theme::small())
@@ -1920,19 +1923,28 @@ impl App {
             ui.add_space(8.0);
             self.feedback.link(ui);
             ui.add_space(8.0);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                let mut auto_update = self.settings.auto_update;
-                let label = egui::RichText::new(i18n::t().auto_update).font(theme::small()).color(p.muted);
-                if theme::checkbox(ui, &mut auto_update, label)
-                    .on_hover_text(i18n::t().auto_update_tip)
-                    .changed()
-                {
-                    self.settings.auto_update = auto_update;
-                    self.save();
-                }
-            });
+            let label = ui.painter().layout_no_wrap(i18n::t().auto_update.to_owned(), theme::small(), p.muted);
+            let need = ui.spacing().icon_width + ui.spacing().icon_spacing + label.size().x;
+            beside = need <= ui.available_width();
+            if beside {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.auto_update_box(ui, p));
+            }
         });
+        if !beside {
+            self.auto_update_box(ui, p);
+        }
+    }
+
+    fn auto_update_box(&mut self, ui: &mut egui::Ui, p: theme::Palette) {
+        let mut auto_update = self.settings.auto_update;
+        let label = egui::RichText::new(i18n::t().auto_update).font(theme::small()).color(p.muted);
+        if theme::checkbox(ui, &mut auto_update, label)
+            .on_hover_text(i18n::t().auto_update_tip)
+            .changed()
+        {
+            self.settings.auto_update = auto_update;
+            self.save();
+        }
     }
 
     /// Keys that work on every page, and the idle lock.

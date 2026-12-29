@@ -12,6 +12,9 @@
 //!   and that version is newer than the running one (so an older release of ours, or
 //!   another of our programs, cannot be passed off as an update).
 //!
+//! The package is read with `zip8`, the same zip version Velopack unpacks it with (see
+//! Cargo.toml): another version can read a different name for the same entry.
+//!
 //! If `vpk` changes what it packs, the release workflow's check fails before publishing.
 
 use std::collections::HashSet;
@@ -79,14 +82,14 @@ fn entry_count(file: &mut (impl Read + Seek)) -> Result<usize, String> {
     Ok(usize::from(count))
 }
 
-fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
+fn read_entry<R: Read + Seek>(zip: &mut zip8::ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     let mut entry = zip.by_name(name).map_err(|_| format!("no {name} in the package"))?;
     entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
 }
 
-fn read_manifest<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str, expected: &Expected) -> Result<Manifest, String> {
+fn read_manifest<R: Read + Seek>(zip: &mut zip8::ZipArchive<R>, name: &str, expected: &Expected) -> Result<Manifest, String> {
     let xml = String::from_utf8(read_entry(zip, name)?).map_err(|_| format!("{name}: not text"))?;
     let manifest = read_manifest_from_string(&xml).map_err(|e| format!("{name}: {e}"))?;
     check_manifest(&manifest, expected).map_err(|e| format!("{name}: {e}"))?;
@@ -109,7 +112,11 @@ fn check_manifest(m: &Manifest, expected: &Expected) -> Result<(), String> {
     if !m.runtime_dependencies.trim().is_empty() {
         return Err("asks for runtime dependencies".to_string());
     }
-    // The title becomes a shortcut's file name.
+    // The title becomes a shortcut's file name, and names the stub Update.exe writes to the
+    // install folder: one called `Update` would overwrite Update.exe itself.
+    if m.title.trim().eq_ignore_ascii_case("update") {
+        return Err("title is the updater's name".to_string());
+    }
     if m.title.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) || m.title.contains(char::is_control) || m.title.starts_with('.') {
         return Err("title is not a file name".to_string());
     }
@@ -131,7 +138,7 @@ fn check_package(mut file: impl Read + Seek, work: &Path, expected: &Expected, c
         return Err("the running app has no product name or id".to_string());
     }
     let records = entry_count(&mut file)?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut zip = zip8::ZipArchive::new(file).map_err(|e| e.to_string())?;
     if zip.len() != records {
         return Err("two files in the package have the same name".to_string());
     }
@@ -148,9 +155,19 @@ fn check_package(mut file: impl Read + Seek, work: &Path, expected: &Expected, c
 
     // Exact names only: no other folder, `..`, `\`, `:`, `__symlink` or second manifest.
     let allowed: HashSet<&str> = ["[Content_Types].xml", "_rels/.rels", "setup.ico", &nuspec, &installed_manifest, &main, &updater, &stubs[0], &stubs[1], &stubs[2]].into();
-    let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+    // Names as they are decoded, which is what Velopack writes to disk: two entries stored
+    // with different bytes can decode to one name, so entries are read by index below.
+    let mut names = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() {
+        names.push(zip.by_index_raw(i).map_err(|e| e.to_string())?.name().to_string());
+    }
     if let Some(name) = names.iter().find(|n| !allowed.contains(n.as_str())) {
         return Err(format!("unexpected file in package: {name}"));
+    }
+    // Windows file names ignore case.
+    let mut seen = HashSet::new();
+    if !names.iter().all(|n| seen.insert(n.to_lowercase())) {
+        return Err("two files in the package have the same name".to_string());
     }
     for required in [&main, &updater] {
         if !names.contains(required) {
@@ -160,7 +177,8 @@ fn check_package(mut file: impl Read + Seek, work: &Path, expected: &Expected, c
 
     let mut update_exe = Vec::new();
     for (i, name) in names.iter().enumerate() {
-        let bytes = read_entry(&mut zip, name)?;
+        let mut bytes = Vec::new();
+        zip.by_index(i).and_then(|mut entry| Ok(entry.read_to_end(&mut bytes)?)).map_err(|e| format!("{name}: {e}"))?;
         let is_program = name.ends_with(".exe");
         if !is_program && !bytes.starts_with(b"MZ") {
             continue;
@@ -349,9 +367,9 @@ mod tests {
     }
 
     fn zipped(files: &[(String, Vec<u8>)]) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let mut zip = zip8::ZipWriter::new(Cursor::new(Vec::new()));
         for (name, bytes) in files {
-            zip.start_file(name.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+            zip.start_file(name.as_str(), zip8::write::SimpleFileOptions::default()).unwrap();
             zip.write_all(bytes).unwrap();
         }
         zip.finish().unwrap().into_inner()
@@ -415,6 +433,64 @@ mod tests {
         }
     }
 
+    /// One entry with two Unicode path fields, the second keyed to the name the first gives.
+    /// zip 8 (Velopack) applies both; zip 9 stops after the first, so a check made with it
+    /// read `setup.ico` while the installer wrote outside its folder (3D Viewer SECURITY 10).
+    #[test]
+    fn refuses_a_name_that_zip_versions_read_differently() {
+        const HEADER: &str = "setup.icX";
+        const OUTSIDE: &str = "lib/app/../../outside.txt";
+        // The writer will not add 0x7075 itself, so a placeholder id is patched afterwards.
+        const PLACEHOLDER: u16 = 0xBEEF;
+        let unicode_path = |of: &str, name: &str| {
+            let mut field = vec![1u8];
+            let mut crc = flate_crc(of.as_bytes()).to_le_bytes().to_vec();
+            field.append(&mut crc);
+            field.extend_from_slice(name.as_bytes());
+            field.into_boxed_slice()
+        };
+        let mut zip = zip8::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in files() {
+            let mut options = zip8::write::FileOptions::<zip8::write::ExtendedFileOptions>::default();
+            let name = if name == "setup.ico" {
+                options.add_extra_data(PLACEHOLDER, unicode_path(HEADER, "setup.ico"), true).unwrap();
+                options.add_extra_data(PLACEHOLDER, unicode_path("setup.ico", OUTSIDE), true).unwrap();
+                HEADER.to_string()
+            } else {
+                name
+            };
+            zip.start_file(name, options).unwrap();
+            zip.write_all(&bytes).unwrap();
+        }
+        let mut package = zip.finish().unwrap().into_inner();
+        let mut patched = 0;
+        for at in 0..package.len() - 5 {
+            // Id, a length under 256, then the field's version byte.
+            if package[at..at + 2] == PLACEHOLDER.to_le_bytes() && package[at + 3..at + 5] == [0, 1] {
+                package[at..at + 2].copy_from_slice(&0x7075u16.to_le_bytes());
+                patched += 1;
+            }
+        }
+        assert_eq!(patched, 2);
+        let err = check_as(package, "1.1.0", "1.2.0").unwrap_err();
+        assert!(err.contains(&format!("unexpected file in package: {OUTSIDE}")), "{err}");
+    }
+
+    /// CRC-32 as zip uses it.
+    fn flate_crc(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0u32, |crc, &b| (0..8).fold(crc ^ u32::from(b), |c, _| (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())))
+    }
+
+    /// The check is only sound while it reads with the zip version Velopack unpacks with. If
+    /// this fails after an update, move `zip8` in Cargo.toml to Velopack's version.
+    #[test]
+    fn velopack_unpacks_with_the_zip_version_checked_here() {
+        let lock = include_str!("../Cargo.lock").replace('\r', "");
+        let velopack = lock.split("[[package]]").find(|p| p.contains("\nname = \"velopack\"\n")).expect("velopack in Cargo.lock");
+        // Cargo names the version only when the build has more than one.
+        assert!(velopack.contains("\n \"zip\",\n") || velopack.contains("\n \"zip 8."), "velopack no longer unpacks with zip 8");
+    }
+
     #[test]
     fn refuses_two_entries_of_one_name() {
         let mut package = zipped(&with("lib/app/sq.versioX", &nuspec("")));
@@ -426,6 +502,32 @@ mod tests {
         assert!(err.contains("same name"), "{err}");
     }
 
+    /// One name stored as UTF-8 and again in the DOS code page: both would be written out.
+    #[test]
+    fn refuses_two_entries_that_decode_to_one_name() {
+        let mut all = with("MyApp.nuspec", &nuspec("<title>\u{e9}</title>"));
+        all.retain(|f| !f.0.ends_with("_ExecutionStub.exe"));
+        all.push(("lib/app/\u{e9}_ExecutionStub.exe".to_string(), APP.to_vec()));
+        all.push(("lib/app/X_ExecutionStub.exe".to_string(), b"MZ unsigned".to_vec()));
+        let mut package = zipped(&all);
+        let (from, to) = (b"lib/app/X_Exec", b"lib/app/\x82_Exec");
+        while let Some(at) = package.windows(from.len()).position(|w| w == from) {
+            package[at..at + to.len()].copy_from_slice(to);
+        }
+        let err = check_as(package, "1.1.0", "1.2.0").unwrap_err();
+        assert!(err.contains("same name"), "{err}");
+    }
+
+    /// Stubs for the title and the id that differ only in case are one file on disk.
+    #[test]
+    fn refuses_names_that_differ_only_in_case() {
+        let mut all = with("MyApp.nuspec", &nuspec("<title>myapp</title>"));
+        all.retain(|f| !f.0.ends_with("_ExecutionStub.exe"));
+        all.push(("lib/app/myapp_ExecutionStub.exe".to_string(), APP.to_vec()));
+        all.push(("lib/app/MyApp_ExecutionStub.exe".to_string(), APP.to_vec()));
+        refused(&all, "same name");
+    }
+
     #[test]
     fn refuses_manifests_that_differ_from_this_app() {
         for (extra, why) in [
@@ -435,6 +537,7 @@ mod tests {
             ("<channel>..\\x</channel>", "channel"),
             ("<runtimeDependencies>net8</runtimeDependencies>", "runtime dependencies"),
             ("<title>..\\..\\Startup\\x</title>", "not a file name"),
+            ("<title>Update</title>", "updater's name"),
             ("<shortcutLocations>Startup</shortcutLocations>", "shortcuts"),
             ("<shortcutAumid>someone.else</shortcutAumid>", "shortcut id"),
         ] {

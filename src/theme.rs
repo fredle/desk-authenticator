@@ -707,6 +707,7 @@ pub fn link(ui: &mut egui::Ui, text: &str, font: FontId) -> egui::Response {
 /// A text link in the accent colour.
 pub fn accent_link(ui: &mut egui::Ui, text: &str, p: Palette) -> egui::Response {
     let response = ui.add(egui::Label::new(egui::RichText::new(text).color(p.accent_text)).sense(Sense::click()));
+    named(&response, egui::WidgetType::Link, text);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -823,9 +824,10 @@ pub fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, password: b
 
 /// A labelled field: muted label above, box below.
 pub fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, password: bool, p: Palette) -> egui::Response {
-    ui.label(egui::RichText::new(label).font(small()).color(p.muted));
+    let name = ui.label(egui::RichText::new(label).font(small()).color(p.muted));
     ui.add_space(-4.0);
-    text_field(ui, value, hint, password, ui.available_width())
+    // Without the link a screen reader meets a text box with no name.
+    text_field(ui, value, hint, password, ui.available_width()).labelled_by(name.id)
 }
 
 /// The search box: a magnifier, then the text.
@@ -843,6 +845,7 @@ pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f3
             .vertical_align(egui::Align::Center)
             .desired_width(edit_rect.width()),
     );
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(hint));
     let focused = response.has_focus();
     ui.painter().rect_stroke(
         rect,
